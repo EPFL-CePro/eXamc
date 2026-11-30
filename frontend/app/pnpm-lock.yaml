@@ -271,7 +271,7 @@ importers:
         version: 10.10.0
       latex.js:
         specifier: ^0.13.0
-        version: 0.13.0
+        version: 0.13.1
       vite-plugin-static-copy:
         specifier: ^4.1.1
         version: 4.1.1(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(sass@1.108.2))
@@ -1701,8 +1701,8 @@ packages:
       skia-canvas:
         optional: true
 
-  latex.js@0.13.0:
-    resolution: {integrity: sha512-fxR+5VGjbBwSP9YLknSGxiEIDoV7v4zOuOVOq+DQbCFVe5+acH4QwjixP45SefuVhoRTN1iFlL2tG34mbWl1sg==}
+  latex.js@0.13.1:
+    resolution: {integrity: sha512-FTjtBlbrsBDzvumZih3T2d9j/37GuUvCibgkFhud1rIL0s4snnI2A3dGJO/G8CmpOAdf/CQ6fknVnXGpZC3zIQ==}
     engines: {node: '>= 22.0'}
     hasBin: true
 
@@ -4286,7 +4286,7 @@ snapshots:
 
   konva@10.10.0: {}
 
-  latex.js@0.13.0:
+  latex.js@0.13.1:
     dependencies:
       commander: 8.3.0
       fs-extra: 11.4.1
