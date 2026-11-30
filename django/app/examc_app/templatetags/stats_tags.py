@@ -106,8 +106,9 @@ def _get_achievement_by_scale_stat(
     distributions = ScaleDistribution.objects.filter(scale_statistic=scale_stat)
 
     grade_filter: dict[str, int] = (
-        {"grade__gte": 4} if variant == "positive" else {"grade__lte": 3}
+        {"grade__gte": 4} if variant == "positive" else {"grade__lt": 4}
     )
+
     count: int | None = distributions.filter(**grade_filter).aggregate(
         total=Sum("quantity")
     )["total"]
