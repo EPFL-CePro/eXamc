@@ -2,7 +2,6 @@ import logging
 import os
 import shutil
 import zipfile
-from typing import Any
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -18,19 +17,22 @@ from examc_app.decorators import exam_permission_required
 from examc_app.forms.results_statistics import ExportResultsForm
 from examc_app.models import Exam, Question, Scale, Student
 from examc_app.services.exam.paths import get_exam_catalog_dir
+from examc_app.services.statistics.general_charts import general_statistics_charts
+from examc_app.services.statistics.questions import get_questions_stats_by_exam
+from examc_app.services.statistics.questions_charts import (
+    MAX_CHARTED_ANSWER_COMBINATIONS,
+    questions_statistics_charts,
+)
 from examc_app.storage import private_storage, to_private_name
 from examc_app.tasks import generate_statistics, import_csv_data
 from examc_app.utils.amc_functions import get_amc_catalog_pdf_path
 from examc_app.utils.generate_statistics_functions import get_comVsInd_correlation
 from examc_app.utils.global_functions import user_allowed
 from examc_app.utils.results_statistics_functions import (
-    MAX_CHARTED_ANSWER_COMBINATIONS,
     generate_isa_csv,
     generate_scale_pdf,
     generate_students_data_csv,
     get_common_list,
-    get_questions_stats_by_exam,
-    questions_statistics_charts,
     zipdir,
 )
 from examc_app.utils.view_context_helpers import ViewContext
@@ -241,68 +243,60 @@ def generate_stats(request, exam_pk: int):
 
 
 @exam_permission_required(["manage", "see_results"])
-def general_statistics_view(request, exam_pk: int):
+def general_statistics_view(request: HttpRequest, exam_pk: int):
     exam = Exam.objects.get(pk=exam_pk)
     curr_exam = exam
 
-    context: dict[str, Any] = {
-        "user_allowed": False,
-        "grade_list": None,
-        "absent": 0,
-        "nav_url": "general_stats"
-    }
+    view_context = ViewContext(
+        exam_pk=exam_pk,
+        nav_url="general_stats",
+    )
 
-    if not user_allowed(exam, request.user.id):
-        return render(
-            request,
-            "res_and_stats/general_statistics.html",
-            context
-        )
+    # non-generic view variables
+    view_context.update(
+        grade_list=None,
+        absent=0,
+    )
 
-    if not exam.scaleStatistics:
-        context["user_allowed"] = True
-        context["exam"] = exam
+    if user_allowed(exam, request.user.id):
+        view_context.set_user_allowed(True)
+        view_context.update(exam=exam)
 
-        return render(
-            request,
-            "res_and_stats/general_statistics.html",
-            context
-        )
+        if exam.scaleStatistics.exists():
+            grade_list = [
+                1, 1.25, 1.5, 1.75,
+                2, 2.25, 2.5, 2.75,
+                3, 3.25, 3.5, 3.75,
+                4, 4.25, 4.5, 4.75,
+                5, 5.25, 5.5, 5.75,
+                6
+            ]
 
-    grade_list = [
-        1, 1.25, 1.5, 1.75,
-        2, 2.25, 2.5, 2.75,
-        3, 3.25, 3.5, 3.75,
-        4, 4.25, 4.5, 4.75,
-        5, 5.25, 5.5, 5.75,
-        6
-    ]
+            common_list = get_common_list(exam)
+            if common_list:
+                exam = common_list[0]
 
-    common_list = get_common_list(exam)
+            sum_all_students = curr_exam.students.count()
+            correlation_list = []
 
-    if common_list:
-        curr_exam = exam
-        exam = common_list[0]
+            if curr_exam.overall:
+                sum_all_students = curr_exam.get_sum_common_students()
+                correlation_list = get_comVsInd_correlation(curr_exam)
 
-    sum_all_students = len(curr_exam.students.all())
-    correlation_list = []
-
-    if curr_exam.overall:
-        sum_all_students = curr_exam.get_sum_common_students()
-        correlation_list = get_comVsInd_correlation(curr_exam)
-
-    context["user_allowed"] = True
-    context["grade_list"] = grade_list
-    context["absent"] = sum_all_students - curr_exam.present_students
-    context["exam"] = exam
-    context["exam_selected"] = curr_exam
-    context["common_list"] = common_list
-    context["correlation_list"] = correlation_list
+            view_context.update(
+                grade_list=grade_list,
+                absent=sum_all_students - curr_exam.present_students,
+                exam=exam,
+                exam_selected=curr_exam,
+                common_list=common_list,
+                correlation_list=correlation_list,
+                charts=general_statistics_charts(curr_exam, grade_list, correlation_list),
+            )
 
     return render(
         request,
         "res_and_stats/general_statistics.html",
-        context
+        view_context.as_dict()
     )
 
 

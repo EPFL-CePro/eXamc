@@ -299,7 +299,6 @@ AUTOUPLOAD_ROOT = PRIVATE_MEDIA_ROOT / 'autoupload/'
 # Export marked files folder tmp
 EXPORT_TMP_ROOT = PRIVATE_MEDIA_ROOT / 'export_tmp/'
 #EXPORT_TMP_URL = '/export_tmp/'
-SCALE_PDF_TEMPLATE = BASE_DIR / 'templates/res_and_stats/scale_pdf.html'
 
 # pdf catalogs folder
 CATALOG_ROOT = PRIVATE_MEDIA_ROOT / 'catalogs/'
