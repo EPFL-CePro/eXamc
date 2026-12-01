@@ -1,0 +1,10 @@
+{# A question's discrimination status, as tags: read from its remark (the colored dot it used to show) #}
+{% if "green" in question.remark %}
+    <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle">Discriminating</span>
+{% endif %}
+{% if "orange" in question.remark %}
+    <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle">Upper group under 60%</span>
+{% endif %}
+{% if "red" in question.remark %}
+    <span class="badge rounded-pill bg-danger-subtle text-danger-emphasis border border-danger-subtle">Upper group below lower group</span>
+{% endif %}
