@@ -1,4 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>EPFL-CePro/CePro-Active//renovate/default"]
+  "extends": ["local>EPFL-CePro/CePro-Active//renovate/default"],
+  "baseBranchPatterns": ["staging"],
+  "packageRules": [
+    {
+      "description": "AMC from Debian trixie",
+      "matchDatasources": ["deb"],
+      "matchPackageNames": ["auto-multiple-choice"],
+      "registryUrls": [
+        "https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64"
+      ],
+      "minimumReleaseAge": null
+    }
+  ]
 }
