@@ -14,7 +14,7 @@ dependencies = [
     "django-constance==4.5.0",
     "django-crispy-forms==2.7",
     "django-extensions==4.1",
-    "django-import-export==4.4.5",
+    "django-import-export==4.4.6",
     "django-maintenance-mode==0.23.0",
     "django-simple-history==3.13.0",
     "django-summernote==0.8.20.0",
@@ -36,12 +36,12 @@ dependencies = [
     "pandocfilters==1.5.1",
     "pillow==13.0.0",
     "pypandoc==1.17",
-    "pypdf==6.21.4",
+    "pypdf==7.1.1",
     "python-dateutil==2.9.0.post0",
     "python-dotenv==1.2.4",
     "pytz==2026.6",
     "pyzbar==0.1.9",
-    "redis==8.1.0",
+    "redis==8.2.0",
     "reportlab==5.1.0",
     "shapely==2.2.0",
     "unidecode==1.4.0",
@@ -53,7 +53,7 @@ test = [
     "bandit==1.9.4",
     "pip-audit==2.10.1",
     "pytest-django==4.14.0",
-    "pytest==9.1.1"
+    "pytest==9.2.0"
 ]
 
 dev = [
