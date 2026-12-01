@@ -1,4 +1,17 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>EPFL-CePro/CePro-Active//renovate/default"]
+  "extends": ["local>EPFL-CePro/CePro-Active//renovate/default"],
+  "packageRules": [
+    {
+      "description": "AMC from Debian trixie, its point updates and security fixes",
+      "matchDatasources": ["deb"],
+      "matchPackageNames": ["auto-multiple-choice"],
+      "registryUrls": [
+        "https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64",
+        "https://deb.debian.org/debian?suite=trixie-updates&components=main&binaryArch=amd64",
+        "https://deb.debian.org/debian-security?suite=trixie-security&components=main&binaryArch=amd64"
+      ],
+      "minimumReleaseAge": null
+    }
+  ]
 }

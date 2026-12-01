@@ -23,7 +23,10 @@ WORKDIR /app
 # ca-certificates: uv downloads Python and packages over HTTPS
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      xsltproc \
+      make; \
     rm -rf /var/lib/apt/lists/*
 
 # Build deps: mysqlclient is compiled from source for both venvs
@@ -72,6 +75,12 @@ CMD []
 ARG UID=1000
 ARG GID=1000
 
+# auto-multiple-choice from Debian, pinned: the build fails if the archive doesn't have
+# exactly this version (Renovate bumps it when Debian publishes a new one)
+# (suites to look in: packageRules in renovate.json)
+# renovate: datasource=deb depName=auto-multiple-choice
+ARG AMC_DEB_VERSION=1.7.0-3
+
 # TeX Live isn't in this image: Compose's texlive service copies it from the official TeX Live
 # image into the texlive volume, mounted at /opt/texlive (see compose.base.yml). Its binaries for
 # either architecture go on the PATH, and TEXMFAUXTREES adds the TeX trees installed by apt
@@ -97,13 +106,18 @@ RUN set -eux; \
         libmariadb3 libzbar0 tzdata ca-certificates curl gnupg \
         libgl1 libglib2.0-0 libsm6 libxext6 mariadb-client \
         fonts-dejavu-core fonts-liberation fonts-noto-core \
-        auto-multiple-choice \
+        auto-multiple-choice="${AMC_DEB_VERSION}" \
+        auto-multiple-choice-common="${AMC_DEB_VERSION}" \
         ghostscript \
         poppler-utils \
         pandoc; \
     update-mime-database /usr/share/mime; \
       test -s /usr/share/mime/globs2; \
     test -x /usr/bin/auto-multiple-choice; \
+    installed="$(dpkg-query -W -f='${Version}' auto-multiple-choice)"; \
+    if [ "$installed" != "${AMC_DEB_VERSION}" ]; then \
+        echo "auto-multiple-choice $installed installed, expected ${AMC_DEB_VERSION}" >&2; exit 1; \
+    fi; \
     test -x /usr/bin/pandoc; \
     if dpkg-query -W -f='${Package} ${Status}\n' 'texlive-*' 2>/dev/null \
         | grep -v '^texlive-local ' | grep -q ' installed$'; then \
