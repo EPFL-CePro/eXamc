@@ -1,8 +1,10 @@
 import html2canvas from "html2canvas-pro";
 import { jsPDF, type jsPDFOptions } from "jspdf";
-import { autoTable, type CellDef } from "jspdf-autotable";
+import { autoTable, type Cell, type CellDef, type FontStyle } from "jspdf-autotable";
+import { byId, requireData } from '@examc/helpers/dom.ts';
+import { LoadingModal } from '@examc/modals/loading.ts';
 
-const backgroundColor = "#fff";
+
 const marginMM = 10;
 const titleFontSize = 14;
 const subtitleFontSize = 12;
@@ -24,6 +26,10 @@ const chartRowHeightMM = 26;
 /** Radius of the colored dots (e.g. a question's remark) in tables. */
 const dotRadiusMM = 1.3;
 
+/** Line under each table row, like Bootstrap's table border. */
+const rowLineColor: Rgb = [222, 226, 230];
+const rowLineWidthMM = 0.1;
+
 /** Font size (pt) of text blocks, by tag; other text blocks use the paragraph's size. */
 const textFontSizes: Record<string, number> = { H1: 20, H2: 16, H3: 14, H4: 13, H5: 12, H6: 11 };
 const paragraphFontSize = 10;
@@ -33,6 +39,15 @@ const inlineTextTags = new Set(["A", "ABBR", "B", "BR", "CODE", "EM", "SMALL", "
 
 /** Elements left out of exports: controls aren't content. */
 const skippedTags = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT"]);
+
+type Rgb = [number, number, number];
+type Rgba = [number, number, number, number];
+
+/** A piece of a cell's text in one color, e.g. the green value in "Achievement: 80%". */
+interface TextRun {
+    text: string;
+    color: Rgb;
+}
 
 export interface RenderElToPdfOptions {
     /** The element to export. */
@@ -71,20 +86,121 @@ function isTextOnly(element: HTMLElement): boolean {
         && Array.from(element.querySelectorAll("*")).every((child) => inlineTextTags.has(child.tagName));
 }
 
+// ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+
+/**
+ * The [r, g, b, a] of the first rgb()/rgba() color in a computed CSS value
+ * ("rgb(0, 128, 0)", "rgba(0, 0, 0, 0.05) 0px 0px 0px 9999px inset").
+ *
+ * @return Its components, or null if it can't be read.
+ */
+function rgbaComponents(value: string): Rgba | null {
+    const match = value.match(/rgba?\(([^)]+)\)/);
+    if (!match?.[1]) return null;
+    const [r, g, b, a = 1] = match[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (r === undefined || g === undefined || b === undefined) return null;
+    return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
+}
+
 /**
  * The [r, g, b] of a computed CSS color ("rgb(0, 128, 0)").
  *
  * @return Its components, or null if it can't be read.
  */
-function rgbComponents(color: string): [number, number, number] | null {
-    const [r, g, b] = color.match(/\d+(\.\d+)?/g)?.map(Number) ?? [];
-    return r === undefined || g === undefined || b === undefined ? null : [r, g, b];
+function rgbComponents(color: string): Rgb | null {
+    const rgba = rgbaComponents(color);
+    return rgba ? [rgba[0], rgba[1], rgba[2]] : null;
+}
+
+/** A translucent color painted over an opaque one. */
+function blend(under: Rgb, [r, g, b, a]: Rgba): Rgb {
+    return [
+        Math.round(r * a + under[0] * (1 - a)),
+        Math.round(g * a + under[1] * (1 - a)),
+        Math.round(b * a + under[2] * (1 - a)),
+    ];
 }
 
 /**
- * A table's rows as autoTable cells, keeping the page's cell elements (charts and dots are read
- * from them). A DataTable with a scrolling body keeps its visible header in a separate table: the
- * header is read from there.
+ * A cell's background as it looks on the page, on a white page: the row's and the cell's
+ * background colors, plus the inset box-shadow Bootstrap paints its stripes and contextual
+ * colors (table-striped, table-success, table-active…) with.
+ *
+ * @return The color, or null if the cell is white.
+ */
+function cellBackground(cell: HTMLTableCellElement): Rgb | null {
+    let color: Rgb = [255, 255, 255];
+    const layers = [cell.parentElement, cell].filter((el): el is HTMLElement => el instanceof HTMLElement);
+
+    for (const layer of layers) {
+        const style = getComputedStyle(layer);
+        const background = rgbaComponents(style.backgroundColor);
+        if (background && background[3] > 0) color = blend(color, background);
+
+        if (style.boxShadow.includes("inset")) {
+            const shadow = rgbaComponents(style.boxShadow);
+            if (shadow && shadow[3] > 0) color = blend(color, shadow);
+        }
+    }
+    return color.every((component) => component === 255) ? null : color;
+}
+
+/**
+ * A cell's lines, as autoTable line widths (mm): the row line under it, plus a line on each side
+ * that has a border on the page (e.g. Bootstrap's border-start between columns).
+ */
+function cellLineWidths(cell: HTMLElement): { top: number; right: number; bottom: number; left: number } {
+    const style = getComputedStyle(cell);
+    const hasBorder = (side: "left" | "right"): boolean =>
+        style.getPropertyValue(`border-${side}-style`) !== "none"
+        && parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0;
+
+    return {
+        top: 0,
+        right: hasBorder("right") ? rowLineWidthMM : 0,
+        bottom: rowLineWidthMM,
+        left: hasBorder("left") ? rowLineWidthMM : 0,
+    };
+}
+
+/** autoTable's font style for an element's computed weight and style. */
+function fontStyleOf(style: CSSStyleDeclaration): FontStyle {
+    const bold = Number(style.fontWeight) >= 600;
+    const italic = style.fontStyle === "italic" || style.fontStyle === "oblique";
+    return bold && italic ? "bolditalic" : bold ? "bold" : italic ? "italic" : "normal";
+}
+
+/**
+ * A cell's text split into runs of one color each, e.g. "Achievement: " in the text color
+ * followed by the value in green.
+ */
+function textRuns(cell: HTMLElement): TextRun[] {
+    const runs: TextRun[] = [];
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = (node.textContent ?? "").replace(/\s+/g, " ");
+        if (!text.trim() || !node.parentElement) continue;
+
+        const color = rgbComponents(getComputedStyle(node.parentElement).color) ?? [0, 0, 0];
+        const last = runs[runs.length - 1];
+        if (last && last.color.join() === color.join()) last.text += text;
+        else runs.push({ text, color });
+    }
+
+    const first = runs[0];
+    const last = runs[runs.length - 1];
+    if (first) first.text = first.text.trimStart();
+    if (last) last.text = last.text.trimEnd();
+    return runs.filter((run) => run.text !== "");
+}
+
+/**
+ * A table's rows as autoTable cells, keeping the page's cell elements (charts, dots and colors are
+ * read from them). A DataTable with a scrolling body keeps its visible header in a separate table:
+ * the header is read from there.
  */
 function tableRows(table: HTMLTableElement): { head: CellDef[][]; body: CellDef[][] } {
     const toCells = (row: HTMLTableRowElement): CellDef[] =>
@@ -149,6 +265,7 @@ class PdfWriter {
         this.gap();
         this.pdf.setFont("helvetica", element.tagName in textFontSizes ? "bold" : "normal");
         this.pdf.setFontSize(fontSize);
+        this.pdf.setTextColor(...(rgbComponents(getComputedStyle(element).color) ?? [0, 0, 0]));
 
         const lines = this.pdf.splitTextToSize(element.innerText.trim(), this.usableWidth) as string[];
         for (const line of lines) {
@@ -157,6 +274,7 @@ class PdfWriter {
             this.y += lineHeight;
         }
         this.pdf.setFont("helvetica", "normal");
+        this.pdf.setTextColor(0, 0, 0);
     }
 
     /**
@@ -200,21 +318,51 @@ class PdfWriter {
     /** Any other block, captured as it looks on the page. */
     async raster(element: HTMLElement): Promise<void> {
         const canvas = await html2canvas(element, {
-            backgroundColor,
+            backgroundColor: null, // transparent: what's behind the element shows through
             scale: Math.max(window.devicePixelRatio || 1, 2),
         });
         this.image(canvas, element.getBoundingClientRect().width);
     }
 
     /**
+     * Text in several colors on one line of a cell, aligned like the cell's own text would be.
+     * Its vertical position centers the letters in the cell (cells are vertically centered).
+     */
+    private drawRuns(cell: Cell, runs: TextRun[]): void {
+        const pdf = this.pdf;
+        pdf.setFont(cell.styles.font, cell.styles.fontStyle);
+        pdf.setFontSize(cell.styles.fontSize);
+
+        const totalWidth = runs.reduce((width, run) => width + pdf.getTextWidth(run.text), 0);
+        const left = cell.x + cell.padding("left");
+        const right = cell.x + cell.width - cell.padding("right");
+        let x = cell.styles.halign === "center" ? (left + right - totalWidth) / 2
+            : cell.styles.halign === "right" ? right - totalWidth
+            : left;
+        const baseline = cell.y + cell.height / 2 + cell.styles.fontSize * mmPerPt * 0.35;
+
+        for (const run of runs) {
+            pdf.setTextColor(...run.color);
+            pdf.text(run.text, x, baseline);
+            x += pdf.getTextWidth(run.text);
+        }
+        pdf.setTextColor(0, 0, 0);
+        pdf.setFont("helvetica", "normal");
+    }
+
+    /**
      * A table, as a real PDF table: selectable text, rows never cut across pages, the header
-     * repeated on each page. Charts in cells are added as images, colored dots as circles.
+     * repeated on each page. Body cells keep their colors from the page (text, background,
+     * stripes, bold), including text in several colors on one line. Charts in cells are added as
+     * images, colored dots as circles.
      */
     table(table: HTMLTableElement): void {
         const { head, body } = tableRows(table);
         // autoTable replaces a cell's raw input by its _element when there is one.
         const elementOf = (raw: unknown): HTMLTableCellElement | undefined =>
             raw instanceof HTMLTableCellElement ? raw : undefined;
+        /** Cells whose text has several colors: drawn by drawRuns instead of autoTable. */
+        const multicolorCells = new WeakMap<Cell, TextRun[]>();
 
         this.gap();
         autoTable(this.pdf, {
@@ -222,27 +370,72 @@ class PdfWriter {
             body,
             startY: this.y,
             margin: { top: marginMM, right: marginMM, bottom: marginMM, left: marginMM },
-            theme: "striped",
+            // Colors and stripes come from the page, so the theme adds none of its own.
+            theme: "plain",
             rowPageBreak: "avoid",
-            styles: { fontSize: 8, valign: "middle", overflow: "linebreak" },
-            headStyles: { fillColor: [33, 37, 41] },
+            styles: {
+                fontSize: 8,
+                valign: "middle",
+                overflow: "linebreak",
+                lineColor: rowLineColor,
+                lineWidth: { bottom: rowLineWidthMM },
+            },
+            headStyles: { fillColor: [33, 37, 41], textColor: [255, 255, 255], fontStyle: "bold" },
 
-            // Cells holding a chart: no text, room for the chart, and a width: the cell's
-            // data-pdf-width (mm) if set, else its share of the table's width on the page.
-            didParseCell: ({ cell }) => {
+            didParseCell: ({ cell, section }) => {
                 const element = elementOf(cell.raw);
-                if (!element?.querySelector("canvas")) return;
+                if (!element) return;
 
-                cell.text = [];
-                cell.styles.minCellHeight = chartRowHeightMM;
+                // Vertical lines between columns, where the page has them.
+                cell.styles.lineWidth = cellLineWidths(element);
 
-                const explicitWidth = Number(element.dataset["pdfWidth"]);
-                const share = element.getBoundingClientRect().width / table.getBoundingClientRect().width;
-                cell.styles.cellWidth = explicitWidth > 0 ? explicitWidth : share * this.usableWidth;
+                // Body cells keep their background from the page (stripes, highlights), chart cells
+                // included: charts are transparent, so their row's color shows through.
+                if (section === "body") {
+                    const background = cellBackground(element);
+                    if (background) cell.styles.fillColor = background;
+                }
+
+                // Cells holding a chart: no text, a height (the cell's data-pdf-height in mm, if set)
+                // and a minimum width: the cell's data-pdf-width (mm) if set, else its share of the
+                // table's width on the page. The column may grow; the other columns size themselves.
+                if (element.querySelector("canvas")) {
+                    cell.text = [];
+                    cell.styles.minCellHeight = Number(element.dataset["pdfHeight"]) || chartRowHeightMM;
+
+                    const explicitWidth = Number(element.dataset["pdfWidth"]);
+                    const share = element.getBoundingClientRect().width / table.getBoundingClientRect().width;
+                    cell.styles.minCellWidth = explicitWidth > 0 ? explicitWidth : share * this.usableWidth;
+                    return;
+                }
+
+                // The header keeps the dark style above; body cells look like on the page.
+                if (section !== "body") return;
+
+                const style = getComputedStyle(element);
+                cell.styles.textColor = rgbComponents(style.color) ?? [0, 0, 0];
+                cell.styles.fontStyle = fontStyleOf(style);
+
+                const runs = textRuns(element);
+                const firstRun = runs[0];
+                if (runs.length === 1 && firstRun) cell.styles.textColor = firstRun.color;
+                else if (runs.length > 1) multicolorCells.set(cell, runs);
             },
 
-            // Charts and dots are drawn over their (empty) cells.
+            // A multicolor cell's text is drawn by drawRuns when it fits on one line; layout is
+            // already done, so clearing the text only skips autoTable's single-color drawing.
+            // When it wraps, autoTable draws it, in the cell's color.
+            willDrawCell: ({ cell }) => {
+                if (!multicolorCells.has(cell)) return;
+                if (cell.text.length === 1) cell.text = [];
+                else multicolorCells.delete(cell);
+            },
+
+            // Multicolor text, charts and dots are drawn over their cells.
             didDrawCell: ({ cell }) => {
+                const runs = multicolorCells.get(cell);
+                if (runs) this.drawRuns(cell, runs);
+
                 const element = elementOf(cell.raw);
                 if (!element) return;
 
@@ -319,9 +512,9 @@ function drawTitles(pdf: jsPDF, title?: string, subtitle?: string): number {
 
 /**
  * Downloads an element of the page as a PDF, keeping what can be kept as real PDF content:
- * tables become PDF tables (selectable text, rows never cut, header repeated on each page),
- * charts images, headings and paragraphs text. Anything else is captured as it looks on the page.
- * Controls (buttons, inputs) and elements marked data-pdf-skip are left out.
+ * tables become PDF tables (selectable text, rows never cut, header repeated on each page,
+ * colors kept), charts images, headings and paragraphs text. Anything else is captured as it
+ * looks on the page. Controls (buttons, inputs) and elements marked data-pdf-skip are left out.
  *
  * @param options - What to export and how.
  * @throws If no element is given.
@@ -335,4 +528,31 @@ export async function renderElToPdf(options: RenderElToPdfOptions): Promise<void
     await writer.block(el);
 
     pdf.save(fileName);
+}
+
+/**
+ * The PDF download buttons ([data-pdf-element]) export a part of the page. Required:
+ * data-pdf-element (id of the element), data-pdf-file, data-pdf-title. Optional:
+ * data-pdf-subtitle, data-pdf-page-format ("a4" by default, e.g. "a3") and data-pdf-orientation
+ * ("p" for portrait; landscape by default).
+ *
+ * @param {HTMLElement} root - The page.
+ */
+export function initPdfDownloads(root?: HTMLElement): void {
+    if (!root) root = document.body;
+
+    root.addEventListener('click', (event) => {
+        const button = (event.target as Element).closest<HTMLElement>('[data-pdf-element]');
+        if (!button) return;
+
+        const subtitle = button.dataset['pdfSubtitle'];
+        new LoadingModal(() => renderElToPdf({
+            el: byId(requireData(button, 'pdfElement')),
+            fileName: requireData(button, 'pdfFile'),
+            title: requireData(button, 'pdfTitle'),
+            pageFormat: button.dataset['pdfPageFormat'] || 'a4',
+            ...(subtitle ? { subtitle } : {}),
+            orientation: button.dataset['pdfOrientation'] === 'p' ? 'p' : 'l',
+        })).result.catch((error: unknown) => console.error('Could not create the PDF', error));
+    });
 }

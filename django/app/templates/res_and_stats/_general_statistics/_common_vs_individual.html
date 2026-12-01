@@ -21,97 +21,98 @@
                         {% pill_tab "section" label="By section" %}
                     {% endpill_header %}
 
-                    {% tab_content id="comVsInd-"|add:pk_str|add:"-tabContent" prefix=sub_prefix style="max-height:75vh;overflow-y:scroll" %}
+                    <hr>
+
+                    {% tab_content id="comVsInd-"|add:pk_str|add:"-tabContent" prefix=sub_prefix %}
                         {# ---------- By exam ---------- #}
                         {% tab_pane "exam" %}
-
                             <button type="button"
-                                    onclick="downloadElementAsPDF({
-                                        title:'Common vs individual statistics by exam',
-                                        subtitle:'{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} : {{ scale.name }}',
-                                        elementId:'comVsInd-{{ scale.pk }}-by-exam-table-div',
-                                        fileName:'{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_{{ scale.name }}_comVsInd_by_exam_statistics.pdf'});
-                                    "
+                                    title="Download the common vs individual statistics by exam as PDF"
+                                    data-pdf-element="comVsInd-{{ scale.pk }}-by-exam-table-div"
+                                    data-pdf-title="Common vs individual statistics by exam"
+                                    data-pdf-subtitle="{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} : {{ scale.name }}"
+                                    data-pdf-file="{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_{{ scale.name }}_comVsInd_by_exam_statistics.pdf"
                                     class="btn btn-primary mb-3">
-                                <i class="fas fa-file-pdf"></i> Download as PDF
+                                <i class="fas fa-file-pdf"></i> Download common vs individual by exam as PDF
                             </button>
-                            <div class="table-responsive" id="comVsInd-{{ scale.pk }}-by-exam-table-div">
-                                {% with teachers_stats=exam|get_com_vs_ind_stats_by_exam:scale %}
-                                    {% with com_rate=teachers_stats.first.com_rate %}
-                                        <table id="comVsInd_by-exam_dt{{ scale.pk }}"
-                                               class="table table-striped table-sm">
-                                            <thead>
-                                            <tr>
-                                                <th>Exam</th>
-                                                <th>Average points common {{ com_rate|floatformat:2 }}%</th>
-                                                <th>Average grade common {{ com_rate|floatformat:2 }}%</th>
-                                                <th>Average points indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
-                                                <th>Average grade indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
-                                            </tr>
-                                            </thead>
-                                            <tbody>
-                                            {% for stat in teachers_stats %}
-                                                <tr>
-                                                    <th>{{ stat.exam.code }}</th>
-                                                    <td>{{ stat.com_avg_pts }}</td>
-                                                    <td>{{ stat.com_avg_grade }}</td>
-                                                    <td>{{ stat.ind_avg_pts }}</td>
-                                                    <td>{{ stat.ind_avg_grade }}</td>
-                                                </tr>
-                                            {% endfor %}
-                                            </tbody>
-                                        </table>
-                                    {% endwith %}
-                                {% endwith %}
 
-                                <canvas id="canvas-comVsIndByExam-{{ scale.pk }}" class="chartjs-render-monitor"
-                                        style="object-fit: contain;"></canvas>
+                            <div id="comVsInd-{{ scale.pk }}-by-exam-table-div">
+                                <div class="table-responsive">
+                                    {% with teachers_stats=exam|get_com_vs_ind_stats_by_exam:scale %}
+                                        {% with com_rate=teachers_stats.first.com_rate %}
+                                            <table id="comVsInd_by-exam_dt{{ scale.pk }}" class="table table-striped table-sm" data-stats-table>
+                                                <thead>
+                                                <tr>
+                                                    <th>Exam</th>
+                                                    <th>Average points common {{ com_rate|floatformat:2 }}%</th>
+                                                    <th>Average grade common {{ com_rate|floatformat:2 }}%</th>
+                                                    <th>Average points indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
+                                                    <th>Average grade indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
+                                                </tr>
+                                                </thead>
+                                                <tbody>
+                                                {% for stat in teachers_stats %}
+                                                    <tr>
+                                                        <th>{{ stat.exam.code }}</th>
+                                                        <td>{{ stat.com_avg_pts }}</td>
+                                                        <td>{{ stat.com_avg_grade }}</td>
+                                                        <td>{{ stat.ind_avg_pts }}</td>
+                                                        <td>{{ stat.ind_avg_grade }}</td>
+                                                    </tr>
+                                                {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        {% endwith %}
+                                    {% endwith %}
+                                </div>
+
+                                <canvas id="canvas-comVsIndByExam-{{ scale.pk }}"></canvas>
                             </div>
                         {% endtab_pane %}
 
                         {# ---------- By section ---------- #}
                         {% tab_pane "section" %}
                             <button type="button"
-                                    onclick="downloadElementAsPDF({
-                                            title:'Common vs individual statistics by section',
-                                            subtitle:'{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} : {{ scale.name }}',
-                                            elementId:'comVsInd-{{ scale.pk }}-sections-table-div',
-                                            fileName:'{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_{{ scale.name }}_comVsInd_sections_statistics.pdf'});
-                                            "
+                                    title="Download the common vs individual statistics by section as PDF"
+                                    data-pdf-element="comVsInd-{{ scale.pk }}-sections-table-div"
+                                    data-pdf-title="Common vs individual statistics by section"
+                                    data-pdf-subtitle="{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} : {{ scale.name }}"
+                                    data-pdf-file="{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_{{ scale.name }}_comVsInd_sections_statistics.pdf"
                                     class="btn btn-primary mb-3">
-                                <i class="fas fa-file-pdf"></i> Download as PDF
+                                <i class="fas fa-file-pdf"></i> Download common vs individual by section as PDF
                             </button>
-                            <div class="table-responsive" id="comVsInd-{{ scale.pk }}-sections-table-div">
-                                {% with sections_stats=exam|get_com_vs_ind_stats_by_section:scale %}
-                                    {% with com_rate=sections_stats.first.com_rate %}
-                                        <table id="comVsInd_sections_dt{{ scale.pk }}"
-                                               class="table table-striped table-sm">
-                                            <thead>
-                                            <tr>
-                                                <th>Section</th>
-                                                <th>Average points common {{ com_rate|floatformat:2 }}%</th>
-                                                <th>Average grade common {{ com_rate|floatformat:2 }}%</th>
-                                                <th>Average points indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
-                                                <th>Average grade indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
-                                            </tr>
-                                            </thead>
-                                            <tbody>
-                                            {% for stat in sections_stats %}
-                                                <tr>
-                                                    <th>{{ stat.section }}</th>
-                                                    <td>{{ stat.com_avg_pts }}</td>
-                                                    <td>{{ stat.com_avg_grade }}</td>
-                                                    <td>{{ stat.ind_avg_pts }}</td>
-                                                    <td>{{ stat.ind_avg_grade }}</td>
-                                                </tr>
-                                            {% endfor %}
-                                            </tbody>
-                                        </table>
-                                    {% endwith %}
-                                {% endwith %}
 
-                                <canvas id="canvas-comVsIndBySection-{{ scale.pk }}" class="chartjs-render-monitor"
-                                        style="object-fit: contain;"></canvas>
+                            <div id="comVsInd-{{ scale.pk }}-sections-table-div">
+                                <div class="table-responsive">
+                                    {% with sections_stats=exam|get_com_vs_ind_stats_by_section:scale %}
+                                        {% with com_rate=sections_stats.first.com_rate %}
+                                            <table id="comVsInd_sections_dt{{ scale.pk }}" class="table table-striped table-sm" data-stats-table>
+                                                <thead>
+                                                <tr>
+                                                    <th>Section</th>
+                                                    <th>Average points common {{ com_rate|floatformat:2 }}%</th>
+                                                    <th>Average grade common {{ com_rate|floatformat:2 }}%</th>
+                                                    <th>Average points indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
+                                                    <th>Average grade indiv {{ 100|subtract:com_rate|floatformat:2 }}%</th>
+                                                </tr>
+                                                </thead>
+                                                <tbody>
+                                                {% for stat in sections_stats %}
+                                                    <tr>
+                                                        <th>{{ stat.section }}</th>
+                                                        <td>{{ stat.com_avg_pts }}</td>
+                                                        <td>{{ stat.com_avg_grade }}</td>
+                                                        <td>{{ stat.ind_avg_pts }}</td>
+                                                        <td>{{ stat.ind_avg_grade }}</td>
+                                                    </tr>
+                                                {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        {% endwith %}
+                                    {% endwith %}
+                                </div>
+
+                                <canvas id="canvas-comVsIndBySection-{{ scale.pk }}"></canvas>
                             </div>
                         {% endtab_pane %}
                     {% endtab_content %}

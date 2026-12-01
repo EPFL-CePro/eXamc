@@ -1,42 +1,11 @@
-import { Chart, type Plugin } from 'chart.js/auto';
+import { Chart } from 'chart.js/auto';
 
 import type { ByExamChart, McqChart as ClosedEndedChart, OpenChart } from './types.ts';
 import { byId } from '@examc/helpers/dom.ts';
-
-/** palette.js, loaded by base.html: `palette(scheme, count)` returns colors as hex without '#'. */
-type Palette = (scheme: string, count: number) => string[];
-
-/**
- * Colors of a palette.js scheme.
- *
- * @param {string} scheme - The scheme, e.g. 'mpn65'.
- * @param {number} count - The number of colors.
- * @return {string[]} The colors, as CSS hex colors.
- */
-function paletteColors(scheme: string, count: number): string[] {
-    const palette = (window as unknown as { palette?: Palette }).palette;
-    return palette ? palette(scheme, count).map((hex) => `#${hex}`) : [];
-}
+import { barValueLabels, categoryColors, redToGreenColors } from '../charts.ts';
 
 /** Writes each bar's value, as a percentage, above it. */
-const percentLabels: Plugin<'bar'> = {
-    id: 'percentLabels',
-    afterDatasetsDraw(chart) {
-        const { ctx } = chart;
-        ctx.save();
-        ctx.font = `${Chart.defaults.font.size ?? 12}px ${Chart.defaults.font.family ?? 'sans-serif'}`;
-        ctx.fillStyle = String(Chart.defaults.color);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-
-        chart.data.datasets.forEach((dataset, datasetIndex) => {
-            chart.getDatasetMeta(datasetIndex).data.forEach((bar, index) => {
-                ctx.fillText(`${String(dataset.data[index])} %`, bar.x, bar.y - 5);
-            });
-        });
-        ctx.restore();
-    },
-};
+const percentLabels = barValueLabels((value) => `${String(value)} %`);
 
 
 /**
@@ -55,12 +24,12 @@ export function createClosedEndedChart({ canvasId, labels, rates, quantities }: 
             datasets: [
                 { label: 'Quantity',
                     data: rates,
-                    backgroundColor: paletteColors('mpn65', labels.length) 
+                    backgroundColor: categoryColors(labels.length)
                 }
             ]
         },
         options: {
-            aspectRatio: 3,
+            maintainAspectRatio: false,
             plugins: {
                 legend: { display: false },
                 tooltip: {
@@ -89,7 +58,7 @@ export function createClosedEndedChart({ canvasId, labels, rates, quantities }: 
 export function createOpenChart({ canvasId, quarters }: OpenChart, presentStudents: number): void {
     const canvas = byId<HTMLCanvasElement>(canvasId);
 
-    const colors = paletteColors('cb-RdYlGn', 4);
+    const colors = redToGreenColors(4);
     new Chart(canvas, {
         type: 'bar',
         data: {
@@ -101,8 +70,8 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
             })),
         },
         options: {
+            maintainAspectRatio: false,
             indexAxis: 'y',
-            aspectRatio: 3,
             plugins: { title: { display: true, text: 'Students Points' } },
             scales: {
                 x: { stacked: true, max: presentStudents },
@@ -125,15 +94,15 @@ export function createByExamChart({ canvasId, labels, percents }: ByExamChart): 
         data: {
             labels,
             datasets: [
-                { 
+                {
                     label: 'percent',
                     data: percents,
-                    backgroundColor: paletteColors('mpn65', labels.length)
+                    backgroundColor: categoryColors(labels.length)
                 }
             ],
         },
         options: {
-            aspectRatio: 0.6, // narrow and tall, one per exam side by side
+            maintainAspectRatio: false,
             plugins: {
                 legend: { display: false },
                 tooltip: { callbacks: { label: (item) => String(item.parsed.y) } },

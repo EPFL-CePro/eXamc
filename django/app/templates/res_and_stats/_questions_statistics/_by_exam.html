@@ -1,0 +1,64 @@
+{# Common exam: one row per common question, one column per exam, each cell showing that exam's answers #}
+{% if exam_selected.is_overall %}
+    <button type="button" class="btn btn-primary mb-3"
+            title="Download by exam stats as PDF"
+            aria-label="Download by exam stats as PDF"
+            data-pdf-element="questions-by-exam-statistics-div"
+            data-pdf-title="{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} - Questions stats by exam"
+            data-pdf-file="{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_questions_stats_by_exam.pdf"
+            {% if not question_stats_by_exam %}disabled{% endif %}>
+        <i class="fa-regular fa-file-pdf"></i> Download by exam stats as PDF
+    </button>
+
+    {% if question_stats_by_exam %}
+        <div id="questions-by-exam-statistics-div">
+            {# No scroll box: the page itself scrolls, so the exams' header sticks to the window's top #}
+            {# and the questions' column to its left. The table is as wide as its charts need. #}
+            <table id="questions_statistics_by_teacher_dt" class="table table-striped table-sm align-middle mb-0"
+                   style="width: max-content; min-width: 100%">
+                {# The exams, the same for every question: read from the first one #}
+                <thead class="sticky-top">
+                <tr>
+                    <th style="position: sticky; left: 0">Question</th>
+                    {% for exam in question_stats_by_exam.0.exam_list %}
+                        <th class="text-center border-start">
+                            {{ exam.exam }}
+                            {% if exam.sections %}
+                                <br><small class="fw-normal text-body-secondary">{{ exam.sections|join:"/" }}</small>
+                            {% endif %}
+                        </th>
+                    {% endfor %}
+                </tr>
+                </thead>
+                <tbody>
+                {% for qstat in question_stats_by_exam %}
+                    <tr>
+                        {# z-index: above the charts (positioned too) scrolling under it #}
+                        <th class="text-nowrap" style="position: sticky; left: 0; z-index: 1">
+                            <code>{{ qstat.question.code }}</code>
+                            <button type="button" class="btn btn-link p-0"
+                                    title="Show the question in the catalog"
+                                    aria-label="Show {{ qstat.question.code }} in the catalog"
+                                    data-bs-toggle="modal" data-bs-target="#display-pdf-modal"
+                                    data-question-code="{{ qstat.question.code }}">
+                                <i class="fa fa-magnifying-glass"></i>
+                            </button>
+                        </th>
+                        {% for exam in qstat.exam_list %}
+                            {# border-start: a vertical line between exams' charts #}
+                            <td class="p-2 border-start">
+                                <div class="mx-auto" style="position: relative; width: 20rem; height: 12rem">
+                                    <canvas id="canvas-questionStatByExam{{ qstat.question.pk }}_{{ exam.exam }}"
+                                            aria-label="Answers to {{ qstat.question.code }} in {{ exam.exam }}" role="img"></canvas>
+                                </div>
+                            </td>
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-body-secondary">No common question.</p>
+    {% endif %}
+{% endif %}

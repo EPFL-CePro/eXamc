@@ -1,10 +1,17 @@
 {# A question's discrimination status, as tags: read from its remark (the colored dot it used to show) #}
+{# Each tag explains itself in a tooltip, on hover or keyboard focus #}
 {% if "green" in question.remark %}
-    <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle">Discriminating</span>
+    <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle"
+          tabindex="0" data-bs-toggle="tooltip" data-bs-placement="top"
+          data-bs-title="The upper group answered correctly much more often than the lower group: this question tells strong students from weak ones.">Discriminating</span>
 {% endif %}
 {% if "orange" in question.remark %}
-    <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle">Upper group under 60%</span>
+    <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+          tabindex="0" data-bs-toggle="tooltip" data-bs-placement="top"
+          data-bs-title="Fewer than 60% of the upper group answered correctly: the question may be too hard or unclear.">Upper group under 60%</span>
 {% endif %}
 {% if "red" in question.remark %}
-    <span class="badge rounded-pill bg-danger-subtle text-danger-emphasis border border-danger-subtle">Upper group below lower group</span>
+    <span class="badge rounded-pill bg-danger-subtle text-danger-emphasis border border-danger-subtle"
+          tabindex="0" data-bs-toggle="tooltip" data-bs-placement="top"
+          data-bs-title="The lower group did better than the upper group: check the question and its expected answer.">Upper group below lower group</span>
 {% endif %}
