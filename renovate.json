@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>EPFL-CePro/CePro-Active//renovate/default"],
+  "extends": ["local>EPFL-CePro/CePro-Active//renovate/default"],
   "packageRules": [
     {
       "description": "AMC from Debian trixie",
