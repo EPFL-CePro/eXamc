@@ -21,7 +21,7 @@ dependencies = [
     "django-vite==3.2.0",
     "django==6.0.10",
     "djangorestframework==3.18.3",
-    "docutils==0.21.2",
+    "docutils==0.23",
     "fpdf2==2.9.0",
     "gunicorn==27.0.1",
     "img2pdf==0.6.3",
@@ -37,7 +37,6 @@ dependencies = [
     "pillow==13.0.0",
     "pypandoc==1.17",
     "pypdf==7.1.1",
-    "python-dateutil==2.9.0.post0",
     "python-dotenv==1.2.4",
     "pytz==2026.6",
     "pyzbar==0.1.9",
@@ -63,7 +62,7 @@ dev = [
 docs = [
     "furo==2025.12.19",
     "sphinx-autobuild==2025.8.25",
-    "sphinx==8.2.3"
+    "sphinx==9.2.0"
 ]
 
 [build-system]
