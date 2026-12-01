@@ -1,31 +1,15 @@
-import DataTable, { type Api } from 'datatables.net-bs5';
 import 'datatables.net-bs5/css';
+import '../charts.scss';
 
 import { setupDatatables } from '@examc/helpers/datatables.ts';
-import {byId, requireData} from '@examc/helpers/dom.ts';
+import { byId } from '@examc/helpers/dom.ts';
 import { parseJson } from '@examc/helpers/http.ts';
 
 import { createByExamChart, createClosedEndedChart, createOpenChart } from './charts.ts';
 import type { QuestionsStatsCharts } from './types.ts';
-import { renderElToPdf } from '@examc/helpers/pdf.ts';
+import { initPdfDownloads } from '@examc/helpers/pdf.ts';
 import { manageTabs } from '@examc/helpers/tabs.ts';
-import { LoadingModal } from '@examc/modals/loading.ts';
-
-/**
- * Creates a statistics table: all rows, no search, sorted by question.
- *
- * @param {HTMLTableElement} table - The table.
- * @return {Api<unknown>} The DataTable.
- */
-function createStatsTable(table: HTMLTableElement): Api<unknown> {
-    return new DataTable(table, {
-        scrollY: '68vh',
-        paging: false,
-        searching: false,
-        info: false,
-        order: [[1, 'asc']]
-    });
-}
+import { createStatsTable } from '../helpers.ts';
 
 
 /**
@@ -48,25 +32,6 @@ function initCatalogDialog(modal: HTMLElement, catalogUrl: string): void {
     });
 }
 
-/**
- * The PDF download buttons ([data-pdf-element]) export a part of the page.
- *
- * @param {HTMLElement} root - The page.
- */
-function initPdfDownloads(root: HTMLElement): void {
-    root.addEventListener('click', (event) => {
-        const button = (event.target as Element).closest<HTMLElement>('[data-pdf-element]');
-        if (!button) return;
-
-        new LoadingModal(() => renderElToPdf({
-            el: byId(requireData(button, 'pdfElement')),
-            fileName: requireData(button, 'pdfFile'),
-            title: requireData(button, 'pdfTitle'),
-            orientation: 'l',
-        })).result.catch((error: unknown) => console.error('Could not create the PDF', error));
-    });
-}
-
 document.addEventListener('DOMContentLoaded', () => {
     // Not rendered when the user isn't allowed or there is no statistic.
     const root = byId('questions-statistics');
@@ -86,10 +51,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // Tables, measured again once their section or tab is shown (they may be created hidden)
     setupDatatables();
 
-    const tables = Array.from(root.querySelectorAll<HTMLTableElement>('table[data-stats-table]')).map(createStatsTable);
+    const tables = Array.from(root.querySelectorAll<HTMLTableElement>('table[data-stats-table]'))
+        .map((table) => createStatsTable({ table }));
+
     tables.forEach((table) => table.columns.adjust());
 
-    initPdfDownloads(root);
+    initPdfDownloads();
 
     // doesn't use requireData, as it is not guaranteed that the project is imported yet.
     const catalogUrl = root.dataset["catalogUrl"];

@@ -1,0 +1,66 @@
+{# Closed-ended questions (multiple-choice and true/false): one row per question, with its answers' distribution #}
+{% if mcq_questions %}
+    <button type="button" class="btn btn-primary mb-3"
+            title="Download closed-ended questions stats as PDF"
+            aria-label="Download closed-ended questions stats as PDF"
+            data-pdf-element="closed-ended-statistics-div"
+            data-pdf-title="{{ exam_selected.code }} - {{ exam_selected.date|date:'Y-m-d' }} - Multiple-choice questions stats"
+            data-pdf-file="{{ exam_selected.code }}_{{ exam_selected.date|date:'Y-m-d' }}_MCQs_stats.pdf">
+        <i class="fa-regular fa-file-pdf"></i> Download closed-ended questions stats as PDF
+    </button>
+
+    <div id="closed-ended-statistics-div">
+        {% include 'res_and_stats/_questions_statistics_legend.html' with present_students=exam_selected.present_students %}
+
+        <table id="questions_statistics_mcq_dt" class="table table-striped table-sm" data-stats-table>
+            <thead class="sticky-top">
+            <tr>
+                <th>Question</th>
+                <th class="text-center">Upper</th>
+                <th class="text-center">Lower</th>
+                <th class="text-center">DI</th>
+                <th class="text-center">Tot. Answers</th>
+                <th class="text-center">Correct</th>
+                <th class="text-center" data-orderable="false">Answers distribution</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for question in mcq_questions %}
+                <tr>
+                    <td class="align-middle ps-1 py-0">
+                        <span class="text-nowrap">
+                            <code>{{ question.code }}</code>
+                            <button type="button" class="btn btn-link p-0"
+                                    title="Show the question in the catalog"
+                                    aria-label="Show {{ question.code }} in the catalog"
+                                    data-bs-toggle="modal" data-bs-target="#display-pdf-modal"
+                                    data-question-code="{{ question.code }}">
+                                <i class="fa-solid fa-magnifying-glass"></i>
+                            </button>
+                        </span>
+                        {% include "./_question_tags.html" %}
+                    </td>
+                    <td class="align-middle text-center ps-1 py-0">{{ question.upper_correct }}</td>
+                    <td class="align-middle text-center ps-1 py-0">{{ question.lower_correct }}</td>
+                    <td class="align-middle text-center ps-1 py-0">{{ question.di_calculation }}</td>
+                    <td class="align-middle text-center ps-1 py-0">
+                        {{ question.tot_answers }}/{{ exam_selected.students.all|length }}
+                    </td>
+                    <td class="align-middle text-center ps-1 py-0">{{ question.correct_answer }}</td>
+
+                    {# The cell shrinks to its chart: 15 to 30rem wide, following the window's width #}
+                    <td class="align-middle p-2" style="width: 1%">
+                        {% if question.answerStatistics.all|length <= max_charted_answer_combinations %}
+                            <div style="position: relative; width: clamp(15rem, 30vw, 30rem); height: 20rem">
+                                <canvas id="canvas-{{ question.pk }}"></canvas>
+                            </div>
+                        {% else %}
+                            <span class="text-muted text-nowrap"><i>Too many answer combinations</i></span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endif %}
