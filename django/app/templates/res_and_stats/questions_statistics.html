@@ -10,7 +10,7 @@
 {% block content %}
     {% if user_allowed %}
         {% pill_header title="Questions statistics" prefix="questions-stats" icon="fa-solid fa-chart-area" %}
-            {% pill_tab "closed-ended" label="Closed-ended questions" icon="fas fa-square-check" disabled=closed_ended_disabled disabled_tooltip="No closed-ended question found for this exam" %}
+            {% pill_tab "scq-mcq-tf" label="SCQ-MCQ-TF questions" icon="fas fa-square-check" disabled=closed_ended_disabled disabled_tooltip="No SCQ-MCQ-TF question found for this exam" %}
             {% pill_tab "open-ended" label="Open questions" icon="fas fa-square-pen" disabled=open_disabled disabled_tooltip="No open question found for this exam" %}
 
             {% if common_list|length > 1 %}
@@ -24,8 +24,8 @@
             <div id="questions-statistics" data-catalog-url="{% url 'catalog_pdf' exam_selected.pk %}">
                 {% tab_content prefix="questions-stats" %}
                     {# Closed-ended: multiple-choice and true/false questions #}
-                    {% tab_pane "closed-ended" %}
-                        {% include "./_questions_statistics/_closed_ended.html" %}
+                    {% tab_pane "scq-mcq-tf" %}
+                        {% include "./_questions_statistics/_scq_mcq_tf.html" %}
                     {% endtab_pane %}
 
                     {# Open questions #}
