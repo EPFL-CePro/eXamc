@@ -11,6 +11,11 @@
 {$SITE_ADDRESS} {
 	import tls/{$CADDY_TLS_MODE:internal}.caddy
 
+	# One JSON line per request, collected by Alloy
+	log
+	# Health checks (blackbox every 30 s, Docker healthchecks): no log line each
+	log_skip /healthz*
+
 	request_body {
 		max_size 15GB
 	}
