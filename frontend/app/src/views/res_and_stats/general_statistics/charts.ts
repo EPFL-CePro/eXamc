@@ -2,6 +2,7 @@ import { Chart } from 'chart.js/auto';
 
 import type { ComVsIndChart, CorrelationChart, GradesLineChart } from './types.ts';
 import { barValueLabels, categoryColors, chartCanvas } from '../charts.ts';
+import { CHART_JS_LINE_TENSION, riseChartFromBottom, showChartWhenVisible } from '@examc/helpers/charts.ts';
 
 /** Writes each bar's value (an average grade) above it. */
 const valueLabels = barValueLabels();
@@ -19,12 +20,13 @@ export function createGradesLineChart({ canvasId, yLabel, datasets }: GradesLine
     if (!canvas) return;
 
     const colors = categoryColors(datasets.length);
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'line',
         data: {
             labels: grades,
             datasets: datasets.map((dataset, index) => ({
                 ...dataset,
+                tension: CHART_JS_LINE_TENSION,
                 fill: false,
                 backgroundColor: colors[index] ?? '#999',
                 borderColor: colors[index] ?? '#999',
@@ -32,6 +34,7 @@ export function createGradesLineChart({ canvasId, yLabel, datasets }: GradesLine
         },
         options: {
             maintainAspectRatio: false,
+            animations: riseChartFromBottom<'line'>(),
             interaction: { mode: 'index', intersect: false },
             plugins: { title: { display: true, text: 'Grades distribution' } },
             scales: {
@@ -39,7 +42,7 @@ export function createGradesLineChart({ canvasId, yLabel, datasets }: GradesLine
                 y: { title: { display: true, text: yLabel } },
             },
         },
-    });
+    }));
 }
 
 /**
@@ -53,7 +56,7 @@ export function createComVsIndChart({ canvasId, labels, global, common, individu
     if (!canvas) return;
 
     const colors = categoryColors(3);
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',
         data: {
             labels,
@@ -65,10 +68,11 @@ export function createComVsIndChart({ canvasId, labels, global, common, individu
         },
         options: {
             aspectRatio: 3, // as wide as the page, not too tall
+            animations: riseChartFromBottom<'bar'>(),
             scales: { y: { min: 1, max: 6 } },
         },
         plugins: [valueLabels],
-    });
+    }));
 }
 
 /**
@@ -81,7 +85,7 @@ export function createCorrelationChart({ canvasId, points }: CorrelationChart): 
     const canvas = chartCanvas(canvasId);
     if (!canvas) return;
 
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'scatter',
         data: {
             datasets: [{
@@ -92,11 +96,12 @@ export function createCorrelationChart({ canvasId, points }: CorrelationChart): 
         },
         options: {
             maintainAspectRatio: false,
+            animations: riseChartFromBottom<'scatter'>(),
             plugins: { legend: { display: false } }, // the column header says what the chart shows
             scales: {
                 x: { title: { display: true, text: 'Common' } },
                 y: { title: { display: true, text: 'Individual' } },
             },
         },
-    });
+    }));
 }

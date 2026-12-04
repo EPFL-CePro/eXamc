@@ -3,6 +3,7 @@ import { Chart } from 'chart.js/auto';
 import type { ByExamChart, McqChart as ClosedEndedChart, OpenChart } from './types.ts';
 import { byId } from '@examc/helpers/dom.ts';
 import { barValueLabels, categoryColors, redToGreenColors } from '../charts.ts';
+import { showChartWhenVisible } from '@examc/helpers/charts.ts';
 
 /** Writes each bar's value, as a percentage, above it. */
 const percentLabels = barValueLabels((value) => `${String(value)} %`);
@@ -17,7 +18,7 @@ const percentLabels = barValueLabels((value) => `${String(value)} %`);
 export function createClosedEndedChart({ canvasId, labels, rates, quantities }: ClosedEndedChart): void {
     const canvas = byId<HTMLCanvasElement>(canvasId);
 
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',
         data: {
             labels,
@@ -45,7 +46,7 @@ export function createClosedEndedChart({ canvasId, labels, rates, quantities }: 
             },
         },
         plugins: [percentLabels],
-    });
+    }));
 }
 
 /**
@@ -59,7 +60,7 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
     const canvas = byId<HTMLCanvasElement>(canvasId);
 
     const colors = redToGreenColors(4);
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',
         data: {
             labels: [''],
@@ -78,7 +79,7 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
                 y: { stacked: true },
             },
         },
-    });
+    }));
 }
 
 /**
@@ -89,7 +90,7 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
 export function createByExamChart({ canvasId, labels, percents }: ByExamChart): void {
     const canvas = byId<HTMLCanvasElement>(canvasId);
 
-    new Chart(canvas, {
+    showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',
         data: {
             labels,
@@ -112,5 +113,5 @@ export function createByExamChart({ canvasId, labels, percents }: ByExamChart): 
                 y: { display: false, max: 100 },
             },
         },
-    });
+    }));
 }
