@@ -11,7 +11,6 @@ export function createStatsTable(options: { table: HTMLTableElement }): Api<unkn
     return new DataTable(table, {
         paging: false,
         searching: false,
-        autoWidth: false,
         scrollX: true,
         info: false,
         order: [[0, 'asc']]
