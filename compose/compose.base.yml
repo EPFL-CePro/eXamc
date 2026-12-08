@@ -91,7 +91,7 @@ services:
   #   examc:       full access, used by Django, Celery and Constance
   # ---------------------------------------------------------------------------
   redis:
-    image: dhi.io/redis:8.10
+    image: dhi.io/redis:8.12
     command: ["redis-server", "--aclfile", "/run/secrets/redis_acl"]
     secrets:
       - redis_acl
