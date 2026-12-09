@@ -2,7 +2,7 @@
   "name": "frontend",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build --emptyOutDir",
@@ -44,7 +44,7 @@
     "@fortawesome/fontawesome-free": "^7.3.1",
     "@markerjs/markerjs3": "^3.10.0",
     "@milkdown/crepe": "^7.23.0",
-    "@milkdown/kit": "7.23.0",
+    "@milkdown/kit": "7.23.1",
     "@uiw/codemirror-theme-github": "^4.25.12",
     "bootstrap": "^5.3.9",
     "chart.js": "^4.6.2",
