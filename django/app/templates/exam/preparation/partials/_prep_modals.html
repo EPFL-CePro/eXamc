@@ -226,20 +226,8 @@
             </div>
 
             <div class="modal-body">
-                <div class="mb-4">
-                    <div class="form-label fw-semibold" id="used_latex_packages_label">Used packages</div>
-                    <div id="used_latex_packages_list" class="latex-package-chips"
-                         role="list" aria-labelledby="used_latex_packages_label"></div>
-                </div>
-
-                <div class="mb-2">
-                    <label for="latex_package_search" class="form-label fw-semibold">Add package</label>
-                    <input type="search" id="latex_package_search" class="form-control"
-                           placeholder="Search available packages..." autocomplete="off"
-                           aria-controls="latex_package_search_results">
-                    <div id="latex_package_search_results" class="latex-search-results"
-                         role="listbox" aria-label="Available packages"></div>
-                </div>
+                <label for="latex_packages_select" class="form-label">Packages</label>
+                <examc-select id="latex_packages_select" multiple placeholder="Search a package…" empty-text="No package found"></examc-select>
             </div>
 
             <div class="modal-footer">

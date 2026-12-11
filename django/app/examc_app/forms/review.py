@@ -4,7 +4,11 @@ from typing import Any, ClassVar
 from django import forms
 from django.forms import modelformset_factory
 
-from examc_app.forms.general import SelectWithDisabledOptions, SwitchWidget
+from examc_app.forms.general import (
+    ExamcSelectMultiple,
+    SelectWithDisabledOptions,
+    SwitchWidget,
+)
 from examc_app.models import (
     ExamUser,
     PagesGroup,
@@ -36,10 +40,19 @@ class ManagePagesGroupsForm(forms.ModelForm):
     ) -> None:
         super().__init__(*args, **kwargs)
 
+        # Reviewed groups are locked: their fields are disabled below, so they keep their saved values
+        self.locked: bool = self.instance.pk is not None and self.instance.pk in locked_pages_group_ids
+
         # A group can keep, or switch back to, its own saved question.
         own_question: str | None = self.instance.group_name if self.instance.pk is not None else None
         taken_by_others: set[str] = set(used_question_names) - {own_question} if own_question else set(used_question_names)
-        
+        # The select only disables those; the view rejects a question used twice (_check_questions_used_once)
+
+        # Disabled fields are still validated, against the saved value: a locked group whose question is no
+        # longer in the AMC project would fail "Select a valid choice", and block saving every other group.
+        if self.locked and own_question not in {value for value, _ in questions_choices}:
+            questions_choices = [*questions_choices, (own_question, own_question)]
+
         self.fields["group_name"] = forms.ChoiceField(
             label="Question",
             choices=questions_choices,
@@ -66,9 +79,7 @@ class ManagePagesGroupsForm(forms.ModelForm):
             label="Use grading scheme", widget=SwitchWidget(), required=False
         )
 
-        # Locked groups keep their current values: disabled fields ignore submitted data.
-        self.locked: bool = self.instance.pk is not None and self.instance.pk in locked_pages_group_ids
-
+        # Disabled fields ignore the submitted data and use the saved values, even in a crafted POST
         if self.locked:
             for field in self.fields.values():
                 field.disabled = True
@@ -88,6 +99,14 @@ class ManageReviewersForm(forms.ModelForm):
     class Meta:
         model = ExamUser
         fields: ClassVar = ["pages_groups", "review_blocked"]
+        widgets: ClassVar = {
+            # A search, and a chip for each of the reviewer's pages groups (the page loads <examc-select>)
+            "pages_groups": ExamcSelectMultiple(
+                attrs={"aria-label": "Pages groups"},
+                placeholder="Add a pages group...",
+                empty_text="No pages group found",
+            ),
+        }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -100,8 +119,6 @@ class ManageReviewersForm(forms.ModelForm):
                 if self.instance.pk is not None
                 else PagesGroup.objects.none()
             )
-
-        pages_groups_field.widget.attrs["class"] = "form-select"
 
 ReviewersFormSet = modelformset_factory(ExamUser, form=ManageReviewersForm, extra=0)
 

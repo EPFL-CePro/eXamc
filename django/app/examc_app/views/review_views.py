@@ -80,7 +80,6 @@ from examc_app.utils.review_functions import (
 from examc_app.utils.review_settings_guards import (
     decimal_value_changed,
     grading_scheme_has_usage,
-    pages_group_has_review_activity,
 )
 from examc_app.utils.review_upload_state import (
     get_pending_amc_import_upload_task_id,
@@ -135,14 +134,6 @@ class ReviewUnrecognizedScansBlockMixin:
         if response:
             return response
         return super().dispatch(request, *args, **kwargs)
-
-
-def get_locked_pages_group_ids_for_exam(exam):
-    return [
-        pages_group.pk
-        for pages_group in PagesGroup.objects.filter(exam=exam)
-        if pages_group_has_review_activity(pages_group)
-    ]
 
 
 @require_POST

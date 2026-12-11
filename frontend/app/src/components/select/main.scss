@@ -1,0 +1,190 @@
+examc-select {
+    --examc-select-max-height: 260px;
+
+    display: block;
+}
+
+// Until the element is defined: an empty field of the same height in its place, not its <option>s.
+// Works when this stylesheet is in the <head>, i.e. the component is imported by the base bundle.
+examc-select:not(:defined) {
+    height: calc(1.5em + 0.75rem + 2 * var(--bs-border-width)); // a form-control's height, as the field's
+    background-color: var(--bs-body-bg);
+    border: var(--bs-border-width) solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+
+    > * {
+        display: none;
+    }
+}
+
+// The field: chips and the search input wrap together, like the text of a form-control
+.examc-select-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    position: relative;
+    min-height: calc(1.5em + 0.75rem + 2 * var(--bs-border-width)); // a form-control's: no jump with or without chips
+    padding: 0.3rem 0.5rem;
+    cursor: text;
+
+    &:focus-within {
+        border-color: var(--bs-primary-border-subtle);
+        box-shadow: 0 0 0 var(--bs-focus-ring-width) var(--bs-focus-ring-color);
+    }
+
+    &.disabled {
+        background-color: var(--bs-secondary-bg);
+        cursor: default;
+    }
+}
+
+.examc-select-chips {
+    display: contents;
+}
+
+.examc-select-input {
+    flex: 1 0 8rem;
+    min-width: 0;
+    padding: 0.075rem 0.25rem;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    outline: 0;
+}
+
+// Unfocused, the input takes no room after the chips: it would wrap to an empty row under them.
+// Width 0 rather than hidden, so it's still focused with Tab or by a click on the field.
+.examc-select-chips:not(:empty) + .examc-select-input:not(:focus) {
+    position: absolute; // out of the row: even at width 0, it would take a place (and a gap) in it
+    width: 0;
+    padding: 0;
+}
+
+// A chip removes its value when clicked: it turns red on hover
+.examc-select-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.875em;
+    line-height: 1.2;
+    color: var(--bs-body-color);
+    background: var(--bs-tertiary-bg);
+    border: var(--bs-border-width) solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-pill);
+    // A long label is cut to the field's width (its full text is in the title)
+    max-width: 100%;
+    min-width: 0;
+
+    span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    i {
+        color: var(--bs-secondary-color);
+    }
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+        background: var(--bs-danger-bg-subtle);
+        border-color: var(--bs-danger-border-subtle);
+
+        i {
+            color: var(--bs-danger);
+        }
+    }
+
+    &:focus-visible {
+        outline: 0;
+        box-shadow: 0 0 0 var(--bs-focus-ring-width) var(--bs-focus-ring-color);
+    }
+
+    &:disabled i {
+        display: none;
+    }
+}
+
+// A popover (top layer), placed by the script under or above the field
+.examc-select-list {
+    position: fixed;
+    inset: auto;
+    max-height: var(--examc-select-max-height);
+    margin: 0;
+    padding: 0.25rem 0;
+    overflow-y: auto;
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+    border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius);
+    box-shadow: var(--bs-box-shadow);
+}
+
+.examc-select-option {
+    padding: 0.4rem 0.75rem;
+    cursor: pointer;
+
+    &:hover,
+    &.active {
+        background: var(--bs-tertiary-bg);
+    }
+
+    &[aria-disabled="true"] {
+        color: var(--bs-secondary-color);
+        cursor: default;
+    }
+}
+
+.examc-select-note {
+    padding: 0.4rem 0.75rem;
+    font-size: 0.875em;
+    color: var(--bs-secondary-color);
+}
+
+// A single select: its chip stands for the value, and the input takes no room until something is typed.
+// The search then replaces the chip, until a pick or the list closes.
+examc-select:not([multiple]) {
+    .examc-select-control:not(.searching) .examc-select-chips:not(:empty) + .examc-select-input {
+        position: absolute;
+        width: 0;
+        padding: 0;
+    }
+
+    .examc-select-control.searching .examc-select-chip {
+        display: none;
+    }
+}
+
+// A single select's value fills the field, without a pill: its text, and the cross at the end that clears it
+examc-select:not([multiple]) .examc-select-chip {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    padding: 0.075rem 0.25rem;
+    font-size: inherit;
+    line-height: 1.5;
+    text-align: start;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+        background: transparent;
+        border: 0;
+
+        i {
+            color: var(--bs-secondary-color);
+        }
+    }
+
+    &:focus-visible {
+        box-shadow: none; // the field shows the focus
+    }
+
+    &:hover:not(:disabled) .examc-select-remove:hover {
+        color: var(--bs-danger);
+    }
+}

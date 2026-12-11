@@ -1,7 +1,6 @@
 import { Chart } from 'chart.js/auto';
 
 import type { ByExamChart, McqChart as ClosedEndedChart, OpenChart } from './types.ts';
-import { byId } from '@examc/helpers/dom.ts';
 import { barValueLabels, categoryColors, redToGreenColors } from '../charts.ts';
 import { showChartWhenVisible } from '@examc/helpers/charts.ts';
 
@@ -16,7 +15,8 @@ const percentLabels = barValueLabels((value) => `${String(value)} %`);
  * @param {ClosedEndedChart} data - The question's answers.
  */
 export function createClosedEndedChart({ canvasId, labels, rates, quantities }: ClosedEndedChart): void {
-    const canvas = byId<HTMLCanvasElement>(canvasId);
+    const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`);
+    if (!canvas) return;
 
     showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',
@@ -57,7 +57,8 @@ export function createClosedEndedChart({ canvasId, labels, rates, quantities }: 
  * @param {number} presentStudents - The number of students present (the bar's full length).
  */
 export function createOpenChart({ canvasId, quarters }: OpenChart, presentStudents: number): void {
-    const canvas = byId<HTMLCanvasElement>(canvasId);
+    const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`);
+    if (!canvas) return;
 
     const colors = redToGreenColors(4);
     showChartWhenVisible(canvas, () => new Chart(canvas, {
@@ -88,7 +89,8 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
  * @param {ByExamChart} data - The exam's answers to the question.
  */
 export function createByExamChart({ canvasId, labels, percents }: ByExamChart): void {
-    const canvas = byId<HTMLCanvasElement>(canvasId);
+    const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`);
+    if (!canvas) return;
 
     showChartWhenVisible(canvas, () => new Chart(canvas, {
         type: 'bar',

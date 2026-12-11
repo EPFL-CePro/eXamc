@@ -1,18 +1,22 @@
 import { initDefaultTab } from "./default-tab";
 import { initManualTab } from "./manual-tab";
+import type { SelectElement } from "@examc/components/select/index.ts";
 import { byId, requireData } from "@examc/helpers/dom.ts";
 import { manageTabs } from "@examc/helpers/tabs.ts";
 
 import "./room-plan.scss";
 
+/** The rooms of a tab: an <examc-select> (loaded by the base bundle), whose value is the selected file names. */
+const ROOM_SELECT = "examc-select[data-room-select]";
+
 document.addEventListener("DOMContentLoaded", () => {
     const page = byId<HTMLElement>("rooms-plans-page");
-    
+
     const defaultPane = page.querySelector<HTMLElement>('[data-room-plan-tab="default"]');
     const manualPane = page.querySelector<HTMLElement>('[data-room-plan-tab="manual"]');
 
     const template = byId<HTMLTemplateElement>("room-plan-template");
-    const mapUrl = requireData(page,"mapUrl");
+    const mapUrl = requireData(page, "mapUrl");
 
     manageTabs();
 
@@ -20,7 +24,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ---------- Default tab ----------
 
     if (defaultPane) {
-        const select = defaultPane.querySelector<HTMLSelectElement>("select[data-room-select]");
+        const select = defaultPane.querySelector<SelectElement>(ROOM_SELECT);
         const list = defaultPane.querySelector<HTMLElement>(".room-plans");
         const form = byId<HTMLFormElement>("default-form");
 
@@ -43,7 +47,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ---------- Manual tab ----------
 
     if (manualPane) {
-        const select = manualPane.querySelector<HTMLSelectElement>("select[data-room-select]");
+        const select = manualPane.querySelector<SelectElement>(ROOM_SELECT);
         const list = manualPane.querySelector<HTMLElement>(".room-plans");
         const form = byId<HTMLFormElement>("manual-form");
         const prefixInput = byId<HTMLInputElement>("prefix-input");

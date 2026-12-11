@@ -1,9 +1,9 @@
 import { Popover } from 'bootstrap';
 import { byId } from '@examc/helpers/dom.ts';
 import { goToPageOffset, goToQuestion, goToStudentOffset } from './navigation';
+import { deleteSelectedMarkers } from './markers';
 import type { Tool } from './state';
 import { activateTool } from './tools';
-import { currentArea } from './viewer/area';
 import { fit, zoomIn, zoomOut } from './viewer/zoom-pan';
 
 /** Keyboard shortcuts, and the "?" button listing them. */
@@ -61,7 +61,7 @@ function onKeydown(event: KeyboardEvent): void {
     } else if (key === '0') {
         fit();
     } else if (key === 'Delete' || key === 'Backspace') {
-        currentArea().deleteSelectedMarkers();
+        deleteSelectedMarkers();
     } else if (key === '?') {
         toggleHelp();
     } else if (key === 'Escape' && helpShown) {

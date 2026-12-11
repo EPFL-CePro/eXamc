@@ -1,5 +1,4 @@
 import { PageViewerElement } from '@examc/components/page-viewer/index.ts';
-import '@examc/components/resize-handle/index.ts';
 import { requireData } from '@examc/helpers/dom.ts';
 
 import { initScan, positionAt, toggleZone } from './scan.ts';

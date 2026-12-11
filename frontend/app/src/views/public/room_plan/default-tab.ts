@@ -1,7 +1,10 @@
+import type { SelectElement } from "@examc/components/select/index.ts";
+
 import { initRoomPreviews } from "./room-previews";
 
 export interface DefaultTabElements {
-    select: HTMLSelectElement;
+    /** The rooms: its value is the selected file names. */
+    select: SelectElement;
     list: HTMLElement;
     form: HTMLFormElement;
     skippingInputs: HTMLInputElement[];
@@ -29,6 +32,7 @@ export function initDefaultTab(el: DefaultTabElements, template: HTMLTemplateEle
         el.lastSeatNumberRow?.classList.toggle("d-none", Boolean(el.fillAllSeats?.checked));
     };
 
+    // The rooms' change events reach the form too: not an input, ignored here (the previews follow them)
     el.form.addEventListener("change", (event) => {
         if (!(event.target instanceof HTMLInputElement)) return;
 

@@ -133,6 +133,16 @@ export function clearMarkers(): void {
     requestAnimationFrame(() => void onMarkerChange({allowHighlightOnly: true, allowEmpty: true}));
 }
 
+/**
+ * Deletes the selected markers, and saves. Like "Clear all markers", it's the reviewer's own action: the save may
+ * leave the page with no marker, or only the corrector box highlight. The save on markerdelete can't allow that,
+ * since restoring a page also deletes markers.
+ */
+export function deleteSelectedMarkers(): void {
+    currentArea().deleteSelectedMarkers();
+    requestAnimationFrame(() => void onMarkerChange({allowHighlightOnly: true, allowEmpty: true}));
+}
+
 export function init(): void {
     onAreaCreated((area) => {
         // markerchange doesn't fire for markers restored from the server, so areastatechange catches

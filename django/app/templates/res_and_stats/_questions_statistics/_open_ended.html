@@ -43,9 +43,9 @@
                     <td class="align-middle text-center ps-1 py-0">{{ question.di_calculation }}</td>
 
                     {# The cell shrinks to its chart: 15 to 40rem wide, following the window's width #}
-                    <td class="align-middle ps-1 py-0" style="width: 1%">
+                    <td class="align-middle ps-1 py-0" style="width: 1%; height: 10rem">
                         {% if question.answerStatistics.all|length <= max_charted_answer_combinations %}
-                            <div style="position: relative; width: clamp(15rem, 30vw, 40rem); height: 15rem">
+                            <div style="position: relative; width: clamp(15rem, 30vw, 40rem); height: 10rem">
                                 <canvas id="canvas-{{ question.pk }}"></canvas>
                             </div>
                         {% else %}

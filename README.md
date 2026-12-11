@@ -75,9 +75,8 @@ It also handles common exams shared by several courses, importing the students l
 │  └─ dependabot.yml                # Dependabot config (uv, pnpm, Docker, Compose, Actions; dhi.io registry)
 ├─ compose/                         # Docker Compose configurations
 │  ├─ compose.base.yml              # Shared service definitions, defaults and image pins (not used directly)
-│  ├─ compose.dev.yml               # Development environment
+│  ├─ compose.dev.yml               # Development environment (extends compose.base.yml)
 │  ├─ compose.test.yml              # Test/CI environment (no .env, no secrets)
-│  ├─ compose.prod.yml              # Production environment (also used for the staging server)
 │  ├─ secrets/                      # Dev secrets, one file per secret (not versioned, written by eXamc.ops)
 │  ├─ data/                         # Local persistent data (not versioned)
 │  │  └─ private_media/             # AMC projects, scans, exports, room plans (dev)
@@ -103,18 +102,21 @@ It also handles common exams shared by several courses, importing the students l
 │  ├─ entrypoint.sh                 # Waits for MySQL, migrates, collects static files, then runs the command
 │  ├─ install-build-deps.sh
 │  └─ sphinx-autobuild.py           # Live-reload docs server (docs service in dev)
+├─ docs/                            # All documention files in markdown format
+│  ├─ CHANGELOG.md
+│  ├─ CODE_OF_CONDUCT.md
+│  ├─ local_security_checks.md
+│  └─ SECURITY.md
 ├─ frontend/                        # Frontend container
 │  ├─ app/                          # Frontend source (Vite + TypeScript)
 │  ├─ Dockerfile                    # Frontend image (dev, artifact targets)
 │  └─ deploy-static.sh
 ├─ Security/                        # Security-related documentation
 │  └─ local_security_checks.md
-├─ Makefile
-├─ CHANGELOG.md
-├─ CODE_OF_CONDUCT.md
+├─ compose.yml                      # Dev entry point: includes compose/compose.dev.yml (project examc-dev)
+├─ Makefile                         # Dev and test helpers (make help)
 ├─ LICENSE
-├─ README.md
-└─ SECURITY.md
+└─ README.md
 ```
 
 ---
@@ -168,6 +170,16 @@ make health             # HEAD /healthz → 200
 xdg-open https://localhost:8443   # (or your CADDY_PORT; use open/start on macOS/Windows)
 ```
 
+The root `compose.yml` includes `compose/compose.dev.yml` under the project name `examc-dev` and loads `.env.dev`, so plain `docker compose …` commands run from the repository root target the dev stack, without `-f`, `-p` or `--env-file`:
+
+```bash
+docker compose ps
+docker compose logs -f django
+docker compose exec django bash
+```
+
+The test environment keeps its own file: `docker compose -f compose/compose.test.yml …`.
+
 The playbook clones the repository into `checkout` if needed, or switches your checkout to `branch` (without discarding local changes). Rerun it when secrets or settings change. Caddy serves dev with its internal certificate: accept it once in the browser, or trust Caddy's local CA (see [Caddy](#caddy)).
 
 ---
@@ -219,30 +231,36 @@ docker compose -f compose/compose.test.yml build --target tooling django
 
 ## Makefile commands
 
+The Makefile drives the **dev** stack (`compose.yml`) and the tests. Run `make` alone to list the targets.
+
 ```bash
-make up             # build & starts everything
-make build          # (re)builds & starts services
-make tests          # runs the tests (compose/compose.test.yml)
+make up             # build & start everything (needs .env.dev)
+make build          # (re)build & start services
+make tests          # run the tests (compose/compose.test.yml)
 make down           # stop everything
 make reset          # stop + remove volumes (DB data!)
 make ps             # status
 make logs           # tail logs for all services
 
-make django-shell   # shell inside django container
+make django-shell   # shell inside the django container
 make makemigrations # django makemigrations
 make migrate        # django migrate
 make collectstatic  # django collectstatic
 make createsuperuser
 
-make health         # HEAD /healthz through Caddy
+make health         # HEAD /healthz through Caddy, fails if not 200
+make open           # open https://localhost:<CADDY_PORT>
 
-make dbshell        # mysql client (root) inside container
-make dbdump         # export DB -> deploy/db/dump-YYYYmmdd_HHMMSS.sql.gz
-make dbimport FILE=deploy/db/foo.sql.gz  # import .sql(.gz)
+make dbshell        # mysql client (root)
+make dbdump         # export DB -> compose/deploy/db/dump-YYYYmmdd_HHMMSS.sql.gz
+make dbimport FILE=compose/deploy/db/foo.sql.gz  # import .sql(.gz)
 
-make rebuild-django # rebuild django service only
+make rebuild-django # rebuild the django service only
 make prune          # prune dangling images
+make django-logs    # also celery-logs, beat-logs
 ```
+
+`CADDY_PORT`, `SECRETS_DIR` and `MYSQL_DATABASE` are read from `.env.dev` (defaults: `8443`, `compose/secrets`, `examc`). The MySQL image has no shell, so the database targets read the root password from `SECRETS_DIR` on the host.
 
 ---
 
@@ -251,13 +269,13 @@ make prune          # prune dangling images
 - **Export**:
   ```bash
   make dbdump
-  # → deploy/db/dump-YYYYmmdd_HHMMSS.sql.gz
+  # → compose/deploy/db/dump-YYYYmmdd_HHMMSS.sql.gz
   ```
 - **Import**:
   ```bash
-  make dbimport FILE=deploy/db/my_dump.sql.gz
+  make dbimport FILE=compose/deploy/db/my_dump.sql.gz
   ```
-- **Dev seed**: provide `deploy/db/dev-seed.sql.gz` (not versioned). In dev, the `mysql-init` service loads it **only if the DB is empty**: the hardened MySQL image ignores `docker-entrypoint-initdb.d`.
+- **Dev seed**: provide `compose/deploy/db/dev-seed.sql` (not versioned). In dev, the `mysql-init` service loads it **only if the DB is empty**: the hardened MySQL image ignores `docker-entrypoint-initdb.d`.
 
 ---
 
