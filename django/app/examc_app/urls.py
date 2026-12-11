@@ -76,7 +76,7 @@ urlpatterns = [
     path("upload_scans/<int:exam_pk>/cancel/<str:task_id>/", views.cancel_upload_scans, name="cancel_upload_scans"),
 
     path('unrecognized_review_scans_table/<int:exam_pk>', views.unrecognized_review_scans_table, name="unrecognized_review_scans_table"),
-    path('assign_unrecognized_review_scan/<int:exam_pk>', views.assign_unrecognized_review_scan, name="assign_unrecognized_review_scan"),
+    path('assign_unrecognized_review_scans/<int:exam_pk>', views.assign_unrecognized_review_scans, name="assign_unrecognized_review_scans"),
     path('delete_unrecognized_review_scan/<int:exam_pk>', views.delete_unrecognized_review_scan, name="delete_unrecognized_review_scan"),
     path('delete_unrecognized_review_scans/<int:exam_pk>', views.delete_unrecognized_review_scans, name="delete_unrecognized_review_scans"),
     path('review_settings/<int:exam_pk>', views.ReviewSettingsView.as_view(), name="review_settings_view"),

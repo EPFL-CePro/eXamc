@@ -6,6 +6,11 @@ import { ScanPreviewModal } from './scan-preview-modal.ts';
 const TOAST_TITLE = 'Unrecognized scans';
 const SELECT_ONE = '.js-select-unrecognized-scan';
 const SELECT_ALL = '.js-select-all-unrecognized-scans';
+/**
+ * Rows per request when assigning the selected scans: each sends 4 fields, and Django refuses a request with more
+ * than DATA_UPLOAD_MAX_NUMBER_FIELDS (1000 by default) fields.
+ */
+const ASSIGN_BATCH = 200;
 
 export interface UnrecognizedScans {
     unresolvedCount(): number;
@@ -45,7 +50,7 @@ export function initUnrecognizedScans(
         const selected = boxes.filter(box => box.checked).length;
 
         container.querySelectorAll('.js-selected-scan-count').forEach(count => count.textContent = String(selected));
-        container.querySelectorAll<HTMLButtonElement>('.js-delete-selected-scans-button')
+        container.querySelectorAll<HTMLButtonElement>('.js-delete-selected-scans-button, .js-assign-selected-scans-button')
             .forEach(button => button.disabled = selected === 0);
         container.querySelectorAll<HTMLInputElement>(SELECT_ALL).forEach(box => {
             box.checked = boxes.length > 0 && selected === boxes.length;
@@ -84,7 +89,60 @@ export function initUnrecognizedScans(
         } finally {
             // Still there when the request failed, or when the table couldn't be reloaded.
             if (form.isConnected) setFormDisabled(form, false);
+            updateSelection();
         }
+    }
+
+    /**
+     * Assigns the scans of the selected rows, each to the copy and page of its row: in batches of ASSIGN_BATCH rows,
+     * one after the other in the table's order (the first page of a new copy creates it before the next ones), then
+     * reloads the table once.
+     *
+     * @param form - The "Assign selected" form: its action and CSRF token.
+     * @param rows - The assign forms of the selected rows.
+     */
+    async function assignInBatches(form: HTMLFormElement, rows: HTMLFormElement[]): Promise<void> {
+        // Built before the fields are disabled, as disabled fields are left out.
+        const token = new FormData(form).get('csrfmiddlewaretoken');
+        const bodies: FormData[] = [];
+        for (let start = 0; start < rows.length; start += ASSIGN_BATCH) {
+            const body = new FormData();
+            if (token !== null) body.append('csrfmiddlewaretoken', token);
+            for (const row of rows.slice(start, start + ASSIGN_BATCH)) {
+                // The row's fields only: the CSRF token is already there
+                new FormData(row).forEach((value, name) => {
+                    if (name !== 'csrfmiddlewaretoken') body.append(name, value);
+                });
+            }
+            bodies.push(body);
+        }
+        const locked = [form, ...rows];
+        locked.forEach(item => setFormDisabled(item, true));
+
+        let assigned = 0;
+        const errors: string[] = [];
+        for (const body of bodies) {
+            try {
+                const response = await postForm(form.action, {}, body);
+                const json = await response.json().catch(() => ({})) as { assigned?: number; errors?: string[] };
+                assigned += json.assigned ?? 0;
+                errors.push(...json.errors ?? []);
+            } catch (error) {
+                const failure = describeFailure(error);
+                const json = failureJson<{ error: string; errors: string[] }>(failure);
+                if (json.errors?.length) errors.push(...json.errors);
+                else errors.push(json.error || (failure.status
+                    ? `The scans couldn't be assigned (error ${failure.status}).`
+                    : 'The scans couldn\'t be assigned. Check your connection and try again.'));
+            }
+        }
+
+        if (assigned) showToast(`Assigned ${assigned} of ${rows.length} selected scan(s).`, { title: TOAST_TITLE });
+        errors.forEach(error => showToast(error, { error: true, title: TOAST_TITLE }));
+        await refresh();
+        // Still there when the table couldn't be reloaded
+        locked.filter(item => item.isConnected).forEach(item => setFormDisabled(item, false));
+        updateSelection();
     }
 
     container.addEventListener('change', event => {
@@ -107,6 +165,19 @@ export function initUnrecognizedScans(
         if (form.matches('.js-assign-unrecognized-scan')) {
             event.preventDefault();
             void send(form, { done: 'The scan was assigned.', failed: 'The scan couldn\'t be assigned' });
+        } else if (form.matches('.js-assign-selected-scans')) {
+            event.preventDefault();
+            // In the table's order: the first page of a new copy creates it before the next ones
+            const rows = checkboxes()
+                .filter(box => box.checked)
+                .map(box => box.closest('.js-unrecognized-scan-row')?.querySelector<HTMLFormElement>('.js-assign-unrecognized-scan'))
+                .filter(row => row instanceof HTMLFormElement);
+            const invalid = rows.find(row => !row.checkValidity());
+            if (invalid) {
+                invalid.reportValidity();
+            } else if (rows.length) {
+                void assignInBatches(form, rows);
+            }
         } else if (form.matches('.js-delete-selected-scans')) {
             event.preventDefault();
             const count = checkboxes().filter(box => box.checked).length;
