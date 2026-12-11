@@ -70,13 +70,13 @@
                             formaction="{% url 'delete_pages_group' form.hidden_fields.0.value exam_selected.pk %}"
                             formnovalidate
                             title="Delete pages group"
-                            {% if form.instance.pk in locked_pages_group_ids %}disabled{% endif %}>
+                            {% if form.locked %}disabled{% endif %}>
                         <i class="fa-solid fa-circle-minus"></i>
                     </button>
                 </td>
                 <td class="pt-3">
                     <span class="text-muted">
-                        {% if form.instance.pk in locked_pages_group_ids %}Locked <i class="fa-solid fa-lock"></i>{% else %}Editable{% endif %}
+                        {% if form.locked %}Locked <i class="fa-solid fa-lock"></i>{% else %}Editable{% endif %}
                     </span>
                 </td>
             </tr>
