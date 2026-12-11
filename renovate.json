@@ -11,6 +11,11 @@
         "https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64"
       ],
       "minimumReleaseAge": null
+    },
+    {
+      "description": "Milkdown: crepe and kit are released together and must stay on the same version",
+      "matchPackageNames": ["@milkdown/**"],
+      "groupName": "milkdown"
     }
   ]
 }
