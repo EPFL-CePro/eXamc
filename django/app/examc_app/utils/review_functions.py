@@ -937,7 +937,7 @@ def find_copy_position_in_group(copies_pages_list: list[dict], copy_no) -> int |
 
     for index, entry in enumerate(copies_pages_list, start=1):
         try:
-            if int(entry["copy_no"]) == target:
+            if int(entry["copyNo"]) == target:
                 return index
         except (TypeError, ValueError, KeyError):
             continue

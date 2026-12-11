@@ -92,8 +92,8 @@ class ReviewGroupView(
         # Get scans file path dict by pages groups
         copies_pages_list = get_copies_pages_by_group(pages_group)
 
-        # ?copy_no= opens a given copy (used by the previous/next question buttons); it takes precedence over page_id
-        copy_no = query_string.get("copy_no")
+        # ?copyNo= opens a given copy (sent by the previous/next question buttons); it takes precedence over page_id
+        copy_no = query_string.get("copyNo")
         if copy_no:
             position = find_copy_position_in_group(copies_pages_list, copy_no)
             if position is None:
