@@ -1,20 +1,31 @@
 import DataTable, { type Api } from 'datatables.net-bs5';
 
 /**
- * Creates a statistics table: all rows on one page, no search box, no row count.
+ * Creates a statistics table: all rows on one page, no search box, no row count. It's measured again each time a
+ * tab or a collapsed section is shown while it's visible: created hidden, its columns are measured 0 wide, and its
+ * header (a separate table, with scrollX) stays squeezed to the left.
  * @param options.table - The table.
  * @return The DataTable.
  */
 export function createStatsTable(options: { table: HTMLTableElement }): Api<unknown> {
     const { table } = options;
 
-    return new DataTable(table, {
+    const dataTable = new DataTable(table, {
         paging: false,
         searching: false,
         scrollX: true,
         info: false,
         order: [[0, 'asc']]
     });
+
+    const adjustIfVisible = (): void => {
+        // offsetParent is null while the table, or one of its parents, is hidden
+        if (table.offsetParent !== null) dataTable.columns.adjust();
+    };
+    document.addEventListener('shown.bs.tab', adjustIfVisible);
+    document.addEventListener('shown.bs.collapse', adjustIfVisible);
+
+    return dataTable;
 }
 
 /**
