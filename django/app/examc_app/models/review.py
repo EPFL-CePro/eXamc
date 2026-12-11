@@ -207,6 +207,10 @@ class UnrecognizedReviewScan(models.Model):
     upload_order = models.PositiveIntegerField()
     # Why the scan was not placed, for the user ("" when it has no eXamc QR code)
     reason = models.CharField(max_length=255, blank=True)
+    # Read in the QR code of a page whose copy ID isn't a number: the reserved copy number of the ID (F-5 -> 9006005,
+    # see utils/copy_numbers.py; "" when it has none) and the page, to suggest its assignment
+    detected_copy_no = models.CharField(max_length=10, blank=True)
+    detected_page_no = models.CharField(max_length=10, blank=True)
 
     previous_copy_no = models.CharField(max_length=10, blank=True)
     previous_page_no = models.CharField(max_length=10, blank=True)

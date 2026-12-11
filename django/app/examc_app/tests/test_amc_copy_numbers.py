@@ -48,6 +48,23 @@ class AmcCopyNrTestCase(SimpleTestCase):
             write_layout(Path(data_dir), associations=[])
             self.assertEqual(get_amc_copy_nr(data_dir, "0007"), 7)
 
+    def test_ids_that_arent_numbers_mean_scans_numbered_by_amc_copy(self):
+        # Copies F-1, F-2 then IDs 1, 2: the scans of such a project are in directories named by AMC copy
+        with TemporaryDirectory() as data_dir:
+            write_layout(Path(data_dir), associations=[(1, "F-1"), (2, "F-2"), (3, "1"), (4, "2")])
+
+            self.assertEqual(get_amc_copy_nr(data_dir, "0001"), 1)
+            self.assertEqual(get_amc_copy_nr(data_dir, "0003"), 3)
+            self.assertEqual(get_amc_copy_nr(data_dir, "4"), 4)
+
+    def test_reserved_copy_of_an_id_that_isnt_a_number(self):
+        # The pages of ID F-6 are assigned to the reserved copy 9006006
+        with TemporaryDirectory() as data_dir:
+            write_layout(Path(data_dir), associations=[(1, "F-6"), (2, "G-6"), (3, "6")])
+
+            self.assertEqual(get_amc_copy_nr(data_dir, "9006006"), 1)
+            self.assertEqual(get_amc_copy_nr(data_dir, 9007006), 2)
+
     def test_unknown_id(self):
         with TemporaryDirectory() as data_dir:
             write_layout(Path(data_dir))

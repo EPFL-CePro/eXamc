@@ -37,6 +37,7 @@ from examc_app.services.exam.paths import (
 from examc_app.signing import make_token_for
 from examc_app.utils.amc_db_queries.layout import AmcLayoutDbManager, get_amc_copy_nr
 from examc_app.utils.amc_functions import get_amc_project_path
+from examc_app.utils.copy_numbers import decode_copy_no, encode_text_copy_id
 from examc_app.utils.examc_qr import (
     ScanQr,
     parse_scan_qr,
@@ -204,7 +205,10 @@ def assign_unrecognized_review_scan_file(unrecognized_scan, copy_no, page_no, as
     exam_scans_dir = get_exam_scans_dir(unrecognized_scan.exam)
     copy_dir = exam_scans_dir / target_copy_no
     if not copy_dir.exists():
-        raise ValueError(f"Copy {target_copy_no} does not exist.")
+        # The copy of a student whose ID isn't a number (F-5: 9006005) is created by its first assigned page
+        if decode_copy_no(target_copy_no) is None:
+            raise ValueError(f"Copy {target_copy_no} does not exist.")
+        copy_dir.mkdir(parents=True)
 
     page_rows = get_copy_scan_page_rows(copy_dir, target_copy_no)
     page_width = get_page_number_width(page_rows)
@@ -299,6 +303,18 @@ def delete_unrecognized_review_scan_file(unrecognized_scan, resolved_by=None):
     return fresh_scan
 
 
+def scan_qr_copy_no_problem(qr: ScanQr) -> str | None:
+    """
+    Why a page's copy ID can't be a review copy, None if it can. The review copies are directories named by number,
+    and a copy ID such as F-6 would lose its prefix and land in another student's copy. The ID itself isn't in the
+    message: it can be a student's name.
+    """
+    copy_no = qr.copy_no.strip()
+    if not copy_no.isdigit() or int(copy_no) <= 0:
+        return "copy ID in the QR code isn't a positive number"
+    return None
+
+
 # Detect QRCodes on scans, split copies in subfolders and detect nb pages
 def split_scans_by_copy(exam, tmp_extract_path, progress_recorder, process_count, process_number):
     scans_dir = get_exam_scans_dir(exam)
@@ -335,12 +351,15 @@ def split_scans_by_copy(exam, tmp_extract_path, progress_recorder, process_count
             im = cv2.imread(f)
             decoded_objects = pyzbar.decode(im)
             qr_data = get_expected_review_qr_data(decoded_objects)
-            # A page of another exam is left to the user like a page without QR code
+            # A page of another exam, or with a copy ID that isn't a number, is left to the user like a page without
+            # QR code
             exam_problem = scan_qr_exam_problem(qr_data, exams) if qr_data else None
-            if exam_problem:
-                print(f' -- {filename}: {exam_problem}')
+            copy_no_problem = scan_qr_copy_no_problem(qr_data) if qr_data and not exam_problem else None
+            problem = exam_problem or copy_no_problem
+            if problem:
+                print(f' -- {filename}: {problem}')
 
-            if not qr_data or exam_problem:
+            if not qr_data or problem:
                 os.makedirs(unrecognized_dir, exist_ok=True)
                 destination = get_unrecognized_scan_path(unrecognized_dir, upload_order, pathlib.Path(filename).suffix)
                 os.rename(f, destination)
@@ -352,7 +371,10 @@ def split_scans_by_copy(exam, tmp_extract_path, progress_recorder, process_count
                     filename=destination.name,
                     original_filename=filename,
                     upload_order=upload_order,
-                    reason=exam_problem or "",
+                    reason=problem or "",
+                    # The copy ID isn't a number, but the QR code was read: suggest its reserved copy and its page
+                    detected_copy_no=str(encode_text_copy_id(qr_data.copy_no) or "") if copy_no_problem else "",
+                    detected_page_no=str(qr_data.page_no).zfill(2) if copy_no_problem else "",
                     previous_copy_no=previous.get("copy_no", ""),
                     previous_page_no=previous.get("page_no", ""),
                     previous_relative_path=previous.get("relative_path", ""),
