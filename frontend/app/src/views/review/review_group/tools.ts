@@ -2,7 +2,7 @@ import type { MarkerBaseEditor } from '@markerjs/markerjs3';
 import { byId, isTyping } from './dom';
 import { onAreaCreated, onAreaShown } from './events';
 import { refreshActiveScheme } from './grading-schemes';
-import { applyColorToEditor, clearMarkers } from './markers';
+import { applyColorToEditor, clearMarkers, deleteSelectedMarkers } from './markers';
 import { state, type Tool } from './state';
 import { currentArea, drawingArea, markerWrapper } from './viewer/area';
 import { setPanMode } from './viewer/zoom-pan';
@@ -112,7 +112,7 @@ export function init(): void {
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Delete' && event.key !== 'Backspace') return;
         if (isTyping(event)) return;
-        currentArea().deleteSelectedMarkers();
+        deleteSelectedMarkers();
         event.preventDefault();
     });
 
