@@ -91,7 +91,7 @@ services:
   #   examc:       full access, used by Django, Celery and Constance
   # ---------------------------------------------------------------------------
   redis:
-    image: dhi.io/redis:8.10
+    image: dhi.io/redis:8.12
     command: ["redis-server", "--aclfile", "/run/secrets/redis_acl"]
     secrets:
       - redis_acl
@@ -113,7 +113,7 @@ services:
   # is found with a wildcard. Image pinned by digest, updated by Dependabot.
   # ---------------------------------------------------------------------------
   texlive:
-    image: texlive/texlive:latest@sha256:ce355cafd3d8680c7534aee5a55c7218de64570b03dba5ae80f63183cf041999
+    image: texlive/texlive:latest@sha256:eab4fd9417b9cbbdf2bc4e74cba339b8430c74efe35232ec95eb648119ca5064
     entrypoint: ["sh", "-c"]
     command:
       - |
