@@ -91,8 +91,10 @@ export function init(): void {
         button.addEventListener('click', () => activateTool(tool));
     });
 
-    // The color: kept for the next markers, and applied to the one being drawn
-    state.drawingColor = colorInput.value;
+    // The color: kept for the next markers, and applied to the one being drawn. It starts from state.drawingColor
+    colorInput.value = state.drawingColor;
+    colorButton.style.backgroundColor = state.drawingColor;
+
     colorButton.addEventListener('click', (event) => {
         event.stopPropagation();
         colorInput.click();

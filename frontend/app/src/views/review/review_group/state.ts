@@ -23,5 +23,5 @@ export const state = {
 
     tool: 'select' as Tool,
     /** The color picked for drawing: kept across tools and pages, and given to each new marker. */
-    drawingColor: '#CCCCCC',
+    drawingColor: '#FF0000', // EPFL's red apparently it's just pure red lol
 };
