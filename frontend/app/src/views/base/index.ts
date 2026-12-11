@@ -5,6 +5,10 @@ import {initTooltips} from "./tooltips";
 import {byId} from "@examc/helpers/dom";
 import {setSidebarToggleOpen} from "./sidebar";
 
+// reusable custom HTML elements (page-viewer is too big and has to be imported in the view)
+import "@examc/components/select/index.ts";
+import "@examc/components/resize-handle/index.ts";
+
 
 // The page on load (without htmx, or before htmx processes it), then each piece of content htmx inserts.
 document.addEventListener("DOMContentLoaded", () => {

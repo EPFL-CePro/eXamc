@@ -1,3 +1,5 @@
+import type { SelectElement } from "@examc/components/select/index.ts";
+
 import { downloadPlans } from "./plan-export";
 import { setupZoom } from "./plan-zoom";
 import { initRoomPreviews } from "./room-previews";
@@ -5,7 +7,8 @@ import { initRoomPreviews } from "./room-previews";
 type NumberingMode = "numbers" | "letters" | "prefix";
 
 export interface ManualTabElements {
-    select: HTMLSelectElement;
+    /** The rooms: its value is the selected file names. */
+    select: SelectElement;
     list: HTMLElement;
     form: HTMLFormElement;
     numberingInputs: HTMLInputElement[];

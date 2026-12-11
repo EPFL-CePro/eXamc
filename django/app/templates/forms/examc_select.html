@@ -1,0 +1,10 @@
+{# A choice as an <examc-select> (components/select): a search, and a chip for the selected choice(s). #}
+{# The template_name of any Select (one choice) or SelectMultiple (its "multiple" attribute: several). #}
+{# Option groups aren't shown: their labels become search keywords of their options. An empty option #}
+{# (e.g. "---------") isn't a choice: the component shows nothing selected. Submits like a <select>. #}
+<examc-select name="{{ widget.name }}"{% for name, value in widget.attrs.items %}{% if value is not False %}
+              {{ name }}{% if value is not True %}="{{ value|stringformat:'s' }}"{% endif %}{% endif %}{% endfor %}>
+    {% for group, options, index in widget.optgroups %}{% for option in options %}
+    <option value="{{ option.value|stringformat:'s' }}"{% for name, value in option.attrs.items %}{% if value is not False %} {{ name }}{% if value is not True %}="{{ value|stringformat:'s' }}"{% endif %}{% endif %}{% endfor %}{% if group %} data-keywords="{{ group }}"{% endif %}>{{ option.label }}</option>
+    {% endfor %}{% endfor %}
+</examc-select>

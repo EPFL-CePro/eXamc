@@ -2,8 +2,6 @@
  * The review page of a pages group: the copies' pages on the left, the page with its markers in
  * the middle, the grading schemes on the right. Each part is a module; this one starts them.
  */
-import '@examc/components/resize-handle';
-
 import {config} from './config';
 import * as comments from './comments';
 import * as gradingSchemes from './grading-schemes';

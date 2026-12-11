@@ -65,6 +65,48 @@ class SwitchWidget(forms.CheckboxInput):
         )
 
 
+class _ExamcSelectMixin:
+    """
+    A choice as an `<examc-select>` (components/select): a search field, and a chip for the selected
+    choice(s), removed by clicking it. It submits like a `<select>`, so the field reads it as usual.
+
+    Any other Select or SelectMultiple can use the template too (e.g. SelectWithDisabledOptions, for
+    disabled choices): set its template_name to "forms/examc_select.html".
+    The page must load the component: `import "@examc/components/select/index.ts"` (the base bundle does).
+    """
+
+    template_name = "forms/examc_select.html"
+
+    def __init__(
+        self,
+        attrs: dict[str, Any] | None = None,
+        choices: Any = (),
+        *,
+        placeholder: str = "Search...",
+        empty_text: str | None = None,
+        max_results: int | None = None,
+    ) -> None:
+        defaults: dict[str, Any] = {"placeholder": placeholder}
+        if empty_text:
+            defaults["empty-text"] = empty_text
+        if max_results:
+            defaults["max-results"] = max_results
+        super().__init__({**defaults, **(attrs or {})}, choices)  # type: ignore[call-arg]
+
+    def use_required_attribute(self, initial: Any) -> bool:
+        # Unlike a <select>, which selects its first option, the component starts with nothing selected:
+        # a required field is required in the page too, even without an empty first choice
+        return forms.Widget.use_required_attribute(self, initial)  # type: ignore[arg-type]
+
+
+class ExamcSelect(_ExamcSelectMixin, forms.Select):
+    """One choice, as an `<examc-select>`: picking another one replaces it."""
+
+
+class ExamcSelectMultiple(_ExamcSelectMixin, forms.SelectMultiple):
+    """Several choices, as an `<examc-select multiple>`: a chip for each."""
+
+
 class SelectWithDisabledOptions(forms.Select):
     """A select whose options with one of the given values are disabled, unless selected."""
 

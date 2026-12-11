@@ -4,7 +4,11 @@ from typing import Any, ClassVar
 from django import forms
 from django.forms import modelformset_factory
 
-from examc_app.forms.general import SelectWithDisabledOptions, SwitchWidget
+from examc_app.forms.general import (
+    ExamcSelectMultiple,
+    SelectWithDisabledOptions,
+    SwitchWidget,
+)
 from examc_app.models import (
     ExamUser,
     PagesGroup,
@@ -95,6 +99,14 @@ class ManageReviewersForm(forms.ModelForm):
     class Meta:
         model = ExamUser
         fields: ClassVar = ["pages_groups", "review_blocked"]
+        widgets: ClassVar = {
+            # A search, and a chip for each of the reviewer's pages groups (the page loads <examc-select>)
+            "pages_groups": ExamcSelectMultiple(
+                attrs={"aria-label": "Pages groups"},
+                placeholder="Add a pages group...",
+                empty_text="No pages group found",
+            ),
+        }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -107,8 +119,6 @@ class ManageReviewersForm(forms.ModelForm):
                 if self.instance.pk is not None
                 else PagesGroup.objects.none()
             )
-
-        pages_groups_field.widget.attrs["class"] = "form-select"
 
 ReviewersFormSet = modelformset_factory(ExamUser, form=ManageReviewersForm, extra=0)
 

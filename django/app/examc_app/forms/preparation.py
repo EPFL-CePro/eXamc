@@ -6,7 +6,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.forms import BaseModelFormSet, modelformset_factory
 
-from examc_app.forms.general import InlineRadioSelect, SwitchWidget
+from examc_app.forms.general import ExamcSelect, InlineRadioSelect, SwitchWidget
 from examc_app.models import (
     Exam,
     PrepQuestion,
@@ -22,15 +22,12 @@ class CreateExamProjectForm(forms.Form):
     course = forms.ChoiceField(
         label="Course",
         choices=[],
-        widget=forms.Select(
-            attrs={
-                "class": "selectpicker form-control",
-                "size": 5,
-                "data-live-search": "true",
-            }
+        # The search matches the code, the name and the teachers: they're all in the label
+        widget=ExamcSelect(
+            placeholder="Search a course...", empty_text="No course found"
         ),
         required=True,
-)
+    )
 
     semester = forms.ChoiceField(
         label="Semester",
