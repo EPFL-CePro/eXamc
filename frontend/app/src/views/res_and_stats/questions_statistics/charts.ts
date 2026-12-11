@@ -88,7 +88,7 @@ export function createOpenChart({ canvasId, quarters }: OpenChart, presentStuden
  *
  * @param {ByExamChart} data - The exam's answers to the question.
  */
-export function createByExamChart({ canvasId, labels, percents }: ByExamChart): void {
+export function createByExamChart({ canvasId, labels, percents, students }: ByExamChart): void {
     const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`);
     if (!canvas) return;
 
@@ -108,12 +108,19 @@ export function createByExamChart({ canvasId, labels, percents }: ByExamChart): 
             maintainAspectRatio: false,
             plugins: {
                 legend: { display: false },
-                tooltip: { callbacks: { label: (item) => String(item.parsed.y) } },
+                tooltip: {
+                    callbacks: {
+                        title: (items) => items[0]?.label === 'NA' ? 'NA: no answer, or several boxes ticked' : items[0]?.label ?? '',
+                        label: (item) => `${item.parsed.y} %`,
+                        footer: (items) => `Students: ${students[items[0]?.dataIndex ?? 0] ?? ''}`,
+                    },
+                },
             },
             scales: {
                 x: { grid: { display: false } },
-                y: { display: false, max: 100 },
+                y: { display: false, max: 120 }, // room for the labels above the bars
             },
         },
+        plugins: [percentLabels],
     }));
 }
