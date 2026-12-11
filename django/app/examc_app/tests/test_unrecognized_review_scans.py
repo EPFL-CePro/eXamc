@@ -152,6 +152,69 @@ class UnrecognizedReviewScansTestCase(TestCase):
         self.assertEqual(scan.reason, "page of another exam (OTHER-EXAM of 20260120)")
         self.assertEqual(build_unrecognized_review_scan_context(self.exam)[0]["reason"], scan.reason)
 
+    def test_copy_id_that_isnt_a_number_is_treated_as_unrecognized_scan(self):
+        self.run_split_with_decode_results([
+            [qr_payload("CePROExamsQRC,6,07")],
+            [qr_payload("CePROExamsQRC,F-6,07")],
+            [qr_payload("CePROExamsQRC,6,08")],
+        ])
+
+        scan = UnrecognizedReviewScan.objects.get(exam=self.exam)
+        self.assertEqual((scan.previous_page_no, scan.next_page_no), ("07", "08"))
+        self.assertEqual(scan.reason, "copy ID in the QR code isn't a positive number")
+        self.assertNotIn("F-6", scan.reason)
+        # The page with ID F-6 didn't land in copy 0006 with the pages of ID 6
+        self.assertEqual(
+            sorted(p.name for p in (get_exam_scans_dir(self.exam) / "0006").iterdir()),
+            ["copy_0006_07.jpg", "copy_0006_08.jpg"],
+        )
+        # Its reserved copy (F-6 -> 9006006) and its page are suggested
+        self.assertEqual((scan.detected_copy_no, scan.detected_page_no), ("9006006", "07"))
+        row = build_unrecognized_review_scan_context(self.exam)[0]
+        self.assertEqual(
+            (row["assignment_copy_no"], row["assignment_page_no"], row["assignment_mode"]),
+            ("9006006", "07", UnrecognizedReviewScan.ASSIGNMENT_MODE_NORMAL),
+        )
+        self.assertTrue(row["detected"])
+        self.assertIn("F-6", row["suggestion"])
+
+    def test_copy_id_without_reserved_copy_suggests_only_the_page(self):
+        self.run_split_with_decode_results([
+            [qr_payload("CePROExamsQRC,6,07")],
+            [qr_payload("CePROExamsQRC,Ada Lovelace,07")],
+            [qr_payload("CePROExamsQRC,6,08")],
+        ])
+
+        scan = UnrecognizedReviewScan.objects.get(exam=self.exam)
+        self.assertEqual((scan.detected_copy_no, scan.detected_page_no), ("", "07"))
+        self.assertNotIn("Ada", build_unrecognized_review_scan_context(self.exam)[0]["suggestion"])
+
+    def test_assignment_creates_a_reserved_copy(self):
+        scan = self.create_unrecognized_scan()
+
+        assign_unrecognized_review_scan_file(
+            scan,
+            copy_no="9006006",
+            page_no="7",
+            assignment_mode=UnrecognizedReviewScan.ASSIGNMENT_MODE_NORMAL,
+            resolved_by=self.user,
+        )
+
+        self.assertTrue((get_exam_scans_dir(self.exam) / "9006006" / "copy_9006006_07.jpg").exists())
+
+    def test_assignment_doesnt_create_an_ordinary_copy(self):
+        scan = self.create_unrecognized_scan()
+
+        with self.assertRaisesMessage(ValueError, "Copy 0099 does not exist."):
+            assign_unrecognized_review_scan_file(
+                scan,
+                copy_no="99",
+                page_no="7",
+                assignment_mode=UnrecognizedReviewScan.ASSIGNMENT_MODE_NORMAL,
+                resolved_by=self.user,
+            )
+        self.assertFalse((get_exam_scans_dir(self.exam) / "0099").exists())
+
     def test_unrecognized_scan_context_uses_canonical_protected_url(self):
         scan = self.create_unrecognized_scan()
 
@@ -371,7 +434,7 @@ class UnrecognizedReviewScansTestCase(TestCase):
         self.create_copy_file("0001", "01")
 
         response = self.client.post(
-            reverse("assign_unrecognized_review_scan", args=[self.exam.pk]),
+            reverse("assign_unrecognized_review_scans", args=[self.exam.pk]),
             {"scan_id": scan.pk, "copy_no": "1", "page_no": "2", "assignment_mode": "normal"},
         )
 
@@ -384,6 +447,47 @@ class UnrecognizedReviewScansTestCase(TestCase):
 
         # Nothing left to assign: the page starts the AMC import once it reloads the table.
         self.assertFalse(self.unresolved_scans().exists())
+
+    @override_settings(EXAM_PERMISSION_GROUP_NAMES={"manage": ["scan-managers"]})
+    def test_assigning_selected_scans_in_one_request(self):
+        self.login_manager()
+        first = self.create_unrecognized_scan("unrecognized_000001.jpg")
+        second = self.create_unrecognized_scan("unrecognized_000002.jpg")
+        third = self.create_unrecognized_scan("unrecognized_000003.jpg")
+        self.create_copy_file("0001", "01")
+
+        # One row per scan, in the table's order; the third one's copy doesn't exist
+        response = self.client.post(
+            reverse("assign_unrecognized_review_scans", args=[self.exam.pk]),
+            {
+                "scan_id": [first.pk, second.pk, third.pk],
+                "copy_no": ["1", "1", "99"],
+                "page_no": ["2", "3", "1"],
+                "assignment_mode": ["normal", "normal", "normal"],
+            },
+        )
+
+        body = self.assertJson(response, 200)
+        self.assertEqual(body["message"], "Assigned 2 scans.")
+        self.assertEqual(body["assigned"], 2)
+        self.assertEqual(body["errors"], ["unrecognized_000003.jpg: Copy 0099 does not exist."])
+        self.assertEqual(list(self.unresolved_scans()), [third])
+        copy_dir = get_exam_scans_dir(self.exam) / "0001"
+        self.assertTrue((copy_dir / "copy_0001_02.jpg").exists())
+        self.assertTrue((copy_dir / "copy_0001_03.jpg").exists())
+
+    @override_settings(EXAM_PERMISSION_GROUP_NAMES={"manage": ["scan-managers"]})
+    def test_assigning_selected_scans_rejects_rows_that_dont_match(self):
+        self.login_manager()
+        scan = self.create_unrecognized_scan()
+
+        response = self.client.post(
+            reverse("assign_unrecognized_review_scans", args=[self.exam.pk]),
+            {"scan_id": [scan.pk], "copy_no": ["1", "2"], "page_no": ["1"], "assignment_mode": ["normal"]},
+        )
+
+        self.assertJson(response, 400)
+        self.assertTrue(self.unresolved_scans().exists())
 
     @override_settings(EXAM_PERMISSION_GROUP_NAMES={"manage": ["scan-managers"]})
     def test_delete_view_rejects_other_exam_and_resolved_scan(self):

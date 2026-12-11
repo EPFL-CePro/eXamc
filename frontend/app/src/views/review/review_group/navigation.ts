@@ -33,9 +33,53 @@ function label(copyNo: string | number, pageNo: string | number): string {
 /** Keeps the URL on the page shown, so reloading reopens it. */
 function updateUrl(index: number): void {
     const url = new URL(window.location.href);
-    url.searchParams.set('page_id', String(index + 1));
-    url.searchParams.delete('copyNo');  // one-shot: page_id takes over once the copy is resolved
+    url.searchParams.set('pageId', String(index + 1));
+    url.searchParams.delete('copyNo');  // one-shot: pageId takes over once the copy is resolved
     history.replaceState(history.state, '', url);
+}
+
+/**
+ * Copy and page numbers, without leading zeros: "0001" and "1" are the same copy. AMC copy numbers
+ * aren't always numbers (they can be a student's name), so other values are only trimmed.
+ */
+function numberKey(value: string | number): string {
+    const text = String(value).trim();
+    return /^\d+$/.test(text) ? text.replace(/^0+(?=\d)/, '') : text;
+}
+
+/** The group's copies in the table's order (first row of each), with the indexes of their pages. */
+const copyPages = new Map<string, number[]>();
+entries.forEach((entry, index) => {
+    const key = numberKey(entry.copyNo);
+    const indexes = copyPages.get(key);
+    if (indexes) indexes.push(index);
+    else copyPages.set(key, [index]);
+});
+const copyOrder = [...copyPages.keys()];
+
+/**
+ * Shows the first of the group's pages at `candidates` (indexes, in order) that can be shown. A copy another
+ * reviewer has open, or a missing page, is skipped. If none can be shown, the page shown doesn't change.
+ */
+async function showFirstAvailable(candidates: number[]): Promise<void> {
+    const navigation = ++latestNavigation;
+    const previous = requestedIndex;
+
+    for (const target of candidates) {
+        const entry = entries[target];
+        if (!entry) continue;
+        requestedIndex = target;
+        const result = await showPage(String(entry.copyNo), String(entry.pageNo));
+
+        if (navigation !== latestNavigation || result === 'superseded') return;
+        if (result === 'shown') {
+            updateUrl(target);
+            return;
+        }
+        if (result === 'failed') break;
+    }
+    // Nothing shown: moving by offset starts from the page still shown
+    requestedIndex = previous;
 }
 
 /**
@@ -45,24 +89,8 @@ function updateUrl(index: number): void {
 export async function goToEntry(index: number): Promise<void> {
     const total = entries.length;
     if (!total) return;
-
-    const navigation = ++latestNavigation;
-    let target = Math.min(total - 1, Math.max(0, index));
-
-    for (let attempt = 0; attempt < total; attempt++) {
-        requestedIndex = target;
-        
-        const entry = entries[target];
-        if (!entry) return;
-        const result = await showPage(String(entry.copyNo), String(entry.pageNo));
-
-        if (result === 'shown') {
-            updateUrl(target);
-            return;
-        }
-        if (result === 'failed' || result === 'superseded' || navigation !== latestNavigation) return;
-        target = (target + 1) % total;
-    }
+    const first = Math.min(total - 1, Math.max(0, index));
+    await showFirstAvailable(Array.from({length: total}, (_, offset) => (first + offset) % total));
 }
 
 /** The previous (-1) or next (1) page of the review group; nothing past the first or last one. */
@@ -72,23 +100,25 @@ export function goToPageOffset(offset: number): void {
 }
 
 /**
- * The previous (-1) or next (1) student: another copy, on the same page number as the
- * current one if that copy has it, else on its first page.
+ * The previous (-1) or next (1) student, in the table's order: another copy, on the same page number as the
+ * current one if that copy has it, else on its first page. A copy that can't be shown (another reviewer has it
+ * open) is skipped, in the same direction; nothing past the first or last copy.
  */
 export function goToStudentOffset(direction: -1 | 1): void {
     const current = entries[requestedIndex];
     if (!current) return;
 
-    for (let scan = requestedIndex + direction; scan >= 0 && scan < entries.length; scan += direction) {
-        const candidate = entries[scan];
-        if (!candidate || String(candidate.copyNo) === String(current.copyNo)) continue;
-        const copyNo = String(candidate.copyNo);
-
-        const samePage = entries.findIndex((entry) =>
-            String(entry.copyNo) === copyNo && Number(entry.pageNo) === Number(current.pageNo));
-        void goToEntry(samePage !== -1 ? samePage : entries.findIndex((entry) => String(entry.copyNo) === copyNo));
-        return;
+    const pageKey = numberKey(current.pageNo);
+    const candidates: number[] = [];
+    const position = copyOrder.indexOf(numberKey(current.copyNo));
+    const copies = direction === 1 ? copyOrder.slice(position + 1) : copyOrder.slice(0, position).reverse();
+    for (const copy of copies) {
+        const pages = copyPages.get(copy) ?? [];
+        const samePage = pages.find((index) => numberKey(entries[index]?.pageNo ?? '') === pageKey);
+        const target = samePage ?? pages[0];
+        if (target !== undefined) candidates.push(target);
     }
+    if (candidates.length) void showFirstAvailable(candidates);
 }
 
 /** Opens a page of the copy shown; a page outside the review group is prepared by the server first. */
@@ -157,7 +187,7 @@ function renderPageControls(copyNo: string, pageNo: string, copyPages: GroupEntr
     nextPageButton.disabled = state.entryIndex >= entries.length - 1;
 }
 
-/** Opens the page given by the URL (?page_id=, 1-based), or the first one. */
+/** Opens the page given by the URL (?pageId=, 1-based), or the first one. */
 export function start(firstPage: number): void {
     void goToEntry(firstPage > 0 ? firstPage - 1 : 0);
 }

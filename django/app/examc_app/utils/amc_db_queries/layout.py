@@ -5,6 +5,7 @@ from typing import Any
 
 from examc_app.exceptions.amc import AmcDbManagerError
 from examc_app.utils.amc_db_queries import AbstractAmcDbManager, AmcDbFile
+from examc_app.utils.copy_numbers import decode_copy_no, encode_text_copy_id
 
 logger = logging.getLogger(__name__)
 
@@ -196,13 +197,34 @@ def normalize_amc_id(value) -> str:
 
 
 @lru_cache(maxsize=64)
-def _copy_numbers_by_id(amc_data_path: str, mtime: float) -> dict[str, int]:
+def _associations(amc_data_path: str, mtime: float) -> dict[str, int]:
     # mtime: read again when AMC prepares the project again
     try:
         with AmcLayoutDbManager(amc_data_path=amc_data_path) as amc_layout_db_manager:
-            associations = amc_layout_db_manager.select_associations()
+            return amc_layout_db_manager.select_associations()
     except AmcDbManagerError:
         logger.exception("Could not read the pre-association of the AMC project %s", amc_data_path)
+        return {}
+
+
+@lru_cache(maxsize=64)
+def _copy_numbers_by_reserved_copy(amc_data_path: str, mtime: float) -> dict[int, int]:
+    """The AMC copy of each reserved copy number (F-5 -> 9006005, see utils/copy_numbers.py)."""
+    reserved = {}
+    for row_id, copy_nr in _associations(amc_data_path, mtime).items():
+        reserved_copy_no = encode_text_copy_id(row_id)
+        if reserved_copy_no is not None:
+            reserved[reserved_copy_no] = copy_nr
+    return reserved
+
+
+@lru_cache(maxsize=64)
+def _copy_numbers_by_id(amc_data_path: str, mtime: float) -> dict[str, int]:
+    associations = _associations(amc_data_path, mtime)
+    # The review copy directories are numbers. With an ID that isn't one (F-6), the copies can't have been numbered by
+    # ID: their scans were numbered by AMC copy (older projects), so the review copy is the AMC copy. Mapping them
+    # anyway would give each copy the layout of the student whose ID is its number.
+    if any(not normalize_amc_id(row_id).isdigit() for row_id in associations):
         return {}
     return {normalize_amc_id(row_id): copy_nr for row_id, copy_nr in associations.items()}
 
@@ -211,12 +233,16 @@ def get_amc_copy_nr(amc_data_path, review_copy_nr) -> int:
     """
     The AMC copy number of a review copy. The review copies are numbered by the QR codes of the pages, which hold the
     ID of the students list (\\ID), while AMC numbers its copies 1, 2, 3... in the order of the list: the
-    pre-association of the project (see select_associations) gives the AMC copy of an ID. Without it, or for an ID it
-    does not know, the review copy number is the AMC one.
+    pre-association of the project (see select_associations) gives the AMC copy of an ID. Without it, with an ID that
+    isn't a number (the scans were then numbered by AMC copy), or for an ID it does not know, the review copy number
+    is the AMC one. A reserved copy number (9006005, given to the pages of ID F-5) is the AMC copy of its ID.
     """
     layout_path = Path(amc_data_path) / AmcDbFile.LAYOUT.value
-    copy_numbers = {}
+    copy_nr = None
     if layout_path.is_file():
-        copy_numbers = _copy_numbers_by_id(str(Path(amc_data_path)), layout_path.stat().st_mtime)
-    copy_nr = copy_numbers.get(normalize_amc_id(review_copy_nr))
+        data_path, mtime = str(Path(amc_data_path)), layout_path.stat().st_mtime
+        if decode_copy_no(review_copy_nr) is not None:
+            copy_nr = _copy_numbers_by_reserved_copy(data_path, mtime).get(int(str(review_copy_nr).strip()))
+        if copy_nr is None:
+            copy_nr = _copy_numbers_by_id(data_path, mtime).get(normalize_amc_id(review_copy_nr))
     return copy_nr if copy_nr is not None else int(str(review_copy_nr).strip())

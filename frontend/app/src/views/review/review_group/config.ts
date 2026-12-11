@@ -12,7 +12,7 @@ export interface ReviewGroupConfig {
     pagesGroupId: number;
     useGradingScheme: boolean;
     userId: number;
-    /** 1-based position of the page to open first (the ?page_id= of the URL), 0 for the first one. */
+    /** 1-based position of the page to open first (the ?pageId= of the URL), 0 for the first one. */
     currPage: number;
     csrfToken: string;
     urls: {

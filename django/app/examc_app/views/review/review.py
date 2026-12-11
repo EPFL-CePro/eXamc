@@ -72,7 +72,7 @@ class ReviewGroupView(
         pages_group = get_object_or_404(PagesGroup, pk=self.kwargs.get("group_pk"))
         query_string = self.request.GET
 
-        page_id = query_string.get("page_id", 0)
+        page_id = query_string.get("pageId", 0)
 
         # exam_selected is the reviewed exam, exam its group's overall exam (set by ViewContext)
         view_context = ViewContext(
@@ -92,8 +92,8 @@ class ReviewGroupView(
         # Get scans file path dict by pages groups
         copies_pages_list = get_copies_pages_by_group(pages_group)
 
-        # ?copy_no= opens a given copy (used by the previous/next question buttons); it takes precedence over page_id
-        copy_no = query_string.get("copy_no")
+        # ?copyNo= opens a given copy (sent by the previous/next question buttons); it takes precedence over pageId
+        copy_no = query_string.get("copyNo")
         if copy_no:
             position = find_copy_position_in_group(copies_pages_list, copy_no)
             if position is None:

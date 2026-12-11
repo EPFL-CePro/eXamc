@@ -5,6 +5,16 @@
             <i class="fa-solid fa-circle-question me-2" aria-hidden="true"></i>Unrecognized scans
             <span class="badge text-bg-danger fw-normal ms-1">{{ unrecognized_review_scans|length }}</span>
         </h5>
+        <form method="post" class="js-assign-selected-scans"
+              action="{% url 'assign_unrecognized_review_scans' exam_pk=exam_selected.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-dark btn-sm js-assign-selected-scans-button" disabled
+                    data-bs-title="Assign each selected scan to the copy and page shown in its row"
+                    data-bs-toggle="tooltip">
+                <i class="fa-solid fa-check-double me-1" aria-hidden="true"></i>Assign selected
+                (<span class="js-selected-scan-count" aria-live="polite">0</span>)
+            </button>
+        </form>
         <form id="deleteSelectedUnrecognizedScansForm" method="post" class="js-delete-selected-scans"
               action="{% url 'delete_unrecognized_review_scans' exam_pk=exam_selected.pk %}">
             {% csrf_token %}
@@ -18,7 +28,7 @@
     <div class="card-body pb-3">
         <p class="card-text text-body-secondary">
             These scans couldn't be matched to a copy and page. Compare each one with the scans recognized
-            before and after it, then assign it to a copy and page, or delete it. Click a scan to see it full size.
+            before and after it, then assign it to a copy and page, or delete it. "Assign selected" assigns each selected scan to the copy and page of its row. Click a scan to see it full size.
         </p>
     </div>
 
@@ -48,9 +58,8 @@
                     <td class="align-top">
                         {% if scan.previous_url %}
                             <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                    data-img-url="{{ scan.previous_url }}" data-title="{{ scan.previous_label }}">
-                                <img src="{{ scan.previous_url }}" alt="{{ scan.previous_label }}" class="img-thumbnail"
-                                     style="max-width:140px;max-height:180px">
+                                    data-img-url="{{ scan.previous_url }}" data-title="{{ scan.previous_label }}" title="See it full size">
+                                <img src="{{ scan.previous_url }}" alt="{{ scan.previous_label }}" class="img-thumbnail" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                             </button>
                             <div class="small text-break">{{ scan.previous_label }}</div>
                         {% else %}
@@ -60,9 +69,8 @@
 
                     <td class="align-top">
                         <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                data-img-url="{{ scan.scan_url }}" data-title="{{ scan.filename }}">
-                            <img src="{{ scan.scan_url }}" alt="{{ scan.filename }}" class="img-thumbnail border-danger"
-                                 style="max-width:140px;max-height:180px">
+                                data-img-url="{{ scan.scan_url }}" data-title="{{ scan.filename }}" title="See it full size">
+                            <img src="{{ scan.scan_url }}" alt="{{ scan.filename }}" class="img-thumbnail border-danger" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                         </button>
                         <div class="small text-break">{{ scan.filename }}</div>
                         {% if scan.original_filename %}
@@ -71,14 +79,16 @@
                         {% if scan.reason %}
                             <div class="small text-danger">{{ scan.reason|capfirst }}</div>
                         {% endif %}
+                        {% if scan.detected %}
+                            <div class="small text-body-secondary">{{ scan.suggestion }}</div>
+                        {% endif %}
                     </td>
 
                     <td class="align-top">
                         {% if scan.next_url %}
                             <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                    data-img-url="{{ scan.next_url }}" data-title="{{ scan.next_label }}">
-                                <img src="{{ scan.next_url }}" alt="{{ scan.next_label }}" class="img-thumbnail"
-                                     style="max-width:140px;max-height:180px">
+                                    data-img-url="{{ scan.next_url }}" data-title="{{ scan.next_label }}" title="See it full size">
+                                <img src="{{ scan.next_url }}" alt="{{ scan.next_label }}" class="img-thumbnail" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                             </button>
                             <div class="small text-break">{{ scan.next_label }}</div>
                         {% else %}
@@ -88,7 +98,7 @@
 
                     <td class="pe-3">
                         <form method="post" class="js-assign-unrecognized-scan"
-                              action="{% url 'assign_unrecognized_review_scan' exam_pk=exam_selected.pk %}">
+                              action="{% url 'assign_unrecognized_review_scans' exam_pk=exam_selected.pk %}">
                             {% csrf_token %}
                             <input type="hidden" name="scan_id" value="{{ scan.id }}">
                             <div class="row g-2 mb-2">

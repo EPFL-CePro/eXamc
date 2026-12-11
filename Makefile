@@ -54,6 +54,11 @@ help:
 	@echo "  make dbdump          export -> $(DUMP_DIR)/dump-YYYYmmdd_HHMMSS.sql.gz"
 	@echo "  make dbimport FILE=$(DUMP_DIR)/foo.sql.gz   import .sql(.gz)"
 	@echo ""
+	@echo "Dependencies (7-day release delay, nothing committed):"
+	@echo "  make update          update-python + update-frontend"
+	@echo "  make update-python   upgrade uv.lock, list newer pinned packages, pip-audit"
+	@echo "  make update-frontend pnpm update-all, check the Milkdown versions"
+	@echo ""
 	@echo "  make rebuild-django  rebuild the django service only"
 	@echo "  make prune           prune dangling images"
 	@echo "  make django-logs | celery-logs | beat-logs"
@@ -138,6 +143,32 @@ dbimport:
 	@if [[ "$(FILE)" == *.gz ]]; then gunzip -c "$(FILE)"; else cat "$(FILE)"; fi \
 	  | $(DC) exec -T $(MYSQL_EXEC) mysql -uroot --default-character-set=utf8mb4 $(DB_NAME)
 	@echo "Import done."
+
+# =========[ Dependencies ]=========
+# Run in throwaway containers, without the entrypoint (no DB wait, no migrate): they work even when the stack is down,
+# and never change the environment of the running containers
+UV   := $(DC) run --rm --no-deps --entrypoint uv django
+PNPM := $(DC) run --rm --no-deps --entrypoint pnpm fe-runner
+# pip-audit checks the packages of uv.lock (all groups), not the installed ones: nothing is synced. Its cache goes to
+# /tmp (HOME may be /root, which platformdirs refuses)
+AUDIT_LOCK := uv export --frozen --all-groups --no-emit-project --quiet -o /tmp/requirements.txt \
+	&& uv run --no-sync pip-audit --disable-pip --cache-dir /tmp/pip-audit -r /tmp/requirements.txt
+
+.PHONY: update update-python update-frontend
+update: update-python update-frontend
+	@git status --short -- django/app/pyproject.toml django/app/uv.lock frontend/app/package.json frontend/app/pnpm-lock.yaml
+
+# Every package of uv.lock not pinned in pyproject.toml; the pinned ones with a newer version are only listed
+update-python:
+	$(UV) lock --upgrade
+	@echo "Pinned packages with a newer version (edit pyproject.toml to take them):"
+	@$(UV) tree --outdated --depth 1 --all-groups | grep latest || echo "  none"
+	$(DC) run --rm --no-deps --entrypoint sh django -c '$(AUDIT_LOCK)'
+
+# pnpm and the packages of package.json within their ranges; crepe and kit must stay on the same version
+update-frontend:
+	$(PNPM) update-all
+	$(PNPM) list @milkdown/crepe @milkdown/kit --depth 0
 
 # =========[ Maintenance ]=========
 .PHONY: prune rebuild-django

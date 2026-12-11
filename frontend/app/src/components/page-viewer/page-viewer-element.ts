@@ -2,6 +2,8 @@ import Konva from 'konva';
 
 import type {} from '../resize-handle/index.ts'; // types only: its resize-start / resize-end events
 
+import { errorText } from '../../exceptions/shared.ts';
+
 import { keyCommand } from './keyboard.ts';
 import { PageCamera, type FitMode } from './page-camera.ts';
 import { PageShadow } from './page-shadow.ts';
@@ -24,11 +26,10 @@ const DIVIDER_FONT_RATIO = 0.022;
 /** Size of a page that couldn't be loaded before any other was (A4's proportions). */
 const FALLBACK_PAGE = { width: 1240, height: 1754 };
 
-/** Logs a page's loading error; returns what to show in its place (eXamc errors' detail, or the message). */
+/** Logs a page's loading error; returns what to show in its place (eXamc errors' messages, or the message). */
 function pageError(index: number, error: unknown): string {
     console.error(`Page ${index + 1} couldn't be loaded`, error);
-    const { detail, message } = (error ?? {}) as { detail?: string; message?: string };
-    return detail || message || 'Unknown error';
+    return errorText(error, 'Unknown error');
 }
 
 /** A page of the document: its place in the column, and once loaded, its content and (while rendered) its nodes. */
