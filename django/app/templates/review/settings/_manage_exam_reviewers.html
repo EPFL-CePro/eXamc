@@ -4,7 +4,7 @@
 
     <div class="alert alert-info" style="max-width: fit-content">
         <i class="fas fa-info-circle"></i> To add or remove reviewers, go to the "Users" section of the
-        <a href="{% url 'exam_info' exam.pk %}">exam settings page</a>.
+        <a class="alert-link" href="{% url 'exam_info' exam.pk %}">exam settings page</a>.
     </div>
 
     <button type="submit" title="Save exam reviewers changes" name="submit-reviewers" class="btn btn-primary mb-4">
