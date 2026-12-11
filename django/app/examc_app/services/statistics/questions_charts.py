@@ -32,6 +32,7 @@ class ByExamChart(TypedDict):
     canvasId: str
     labels: list[str]
     percents: list[float | int]
+    students: list[int]
 
 
 def questions_statistics_charts(
@@ -70,8 +71,9 @@ def questions_statistics_charts(
     by_exam_charts: list[ByExamChart] = [
         ByExamChart(
             canvasId=f"canvas-questionStatByExam{qstat['question'].pk}_{exam_stats['exam']}",
-            labels=[f" {answer['percent']:.0f}% - {answer['ticked']}" for answer in exam_stats["answers"]],
-            percents=[round(answer["percent"], 2) for answer in exam_stats["answers"]],
+            labels=[answer["ticked"] for answer in exam_stats["answers"]],
+            percents=[round(answer["percent"], 1) for answer in exam_stats["answers"]],
+            students=[answer["students"] for answer in exam_stats["answers"]],
         )
         for qstat in question_stats_by_exam
         for exam_stats in qstat["exam_list"]
