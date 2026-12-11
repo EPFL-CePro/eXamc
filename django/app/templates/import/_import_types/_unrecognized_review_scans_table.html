@@ -48,9 +48,8 @@
                     <td class="align-top">
                         {% if scan.previous_url %}
                             <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                    data-img-url="{{ scan.previous_url }}" data-title="{{ scan.previous_label }}">
-                                <img src="{{ scan.previous_url }}" alt="{{ scan.previous_label }}" class="img-thumbnail"
-                                     style="max-width:140px;max-height:180px">
+                                    data-img-url="{{ scan.previous_url }}" data-title="{{ scan.previous_label }}" title="See it full size">
+                                <img src="{{ scan.previous_url }}" alt="{{ scan.previous_label }}" class="img-thumbnail" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                             </button>
                             <div class="small text-break">{{ scan.previous_label }}</div>
                         {% else %}
@@ -60,9 +59,8 @@
 
                     <td class="align-top">
                         <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                data-img-url="{{ scan.scan_url }}" data-title="{{ scan.filename }}">
-                            <img src="{{ scan.scan_url }}" alt="{{ scan.filename }}" class="img-thumbnail border-danger"
-                                 style="max-width:140px;max-height:180px">
+                                data-img-url="{{ scan.scan_url }}" data-title="{{ scan.filename }}" title="See it full size">
+                            <img src="{{ scan.scan_url }}" alt="{{ scan.filename }}" class="img-thumbnail border-danger" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                         </button>
                         <div class="small text-break">{{ scan.filename }}</div>
                         {% if scan.original_filename %}
@@ -71,14 +69,16 @@
                         {% if scan.reason %}
                             <div class="small text-danger">{{ scan.reason|capfirst }}</div>
                         {% endif %}
+                        {% if scan.detected %}
+                            <div class="small text-body-secondary">{{ scan.suggestion }}</div>
+                        {% endif %}
                     </td>
 
                     <td class="align-top">
                         {% if scan.next_url %}
                             <button type="button" class="btn btn-link p-0 js-unrecognized-scan-preview"
-                                    data-img-url="{{ scan.next_url }}" data-title="{{ scan.next_label }}">
-                                <img src="{{ scan.next_url }}" alt="{{ scan.next_label }}" class="img-thumbnail"
-                                     style="max-width:140px;max-height:180px">
+                                    data-img-url="{{ scan.next_url }}" data-title="{{ scan.next_label }}" title="See it full size">
+                                <img src="{{ scan.next_url }}" alt="{{ scan.next_label }}" class="img-thumbnail" style="width:260px;aspect-ratio:210/297;object-fit:contain" loading="lazy" decoding="async">
                             </button>
                             <div class="small text-break">{{ scan.next_label }}</div>
                         {% else %}
