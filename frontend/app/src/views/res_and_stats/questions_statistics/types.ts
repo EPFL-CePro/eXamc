@@ -18,9 +18,12 @@ export interface OpenChart {
 /** Answers distribution of a common question in one of the common exams (bar chart). */
 export interface ByExamChart {
     canvasId: string;
-    /** " <percent>% - <answer>" per answer. */
+    /** The answers ticked, then "NA": no answer, or several boxes ticked on a single-answer question. */
     labels: string[];
+    /** Share of the exam's present students per answer. */
     percents: number[];
+    /** Number of students per answer. */
+    students: number[];
 }
 
 /** Data of every chart of the page (questions-stats-charts json_script). */
