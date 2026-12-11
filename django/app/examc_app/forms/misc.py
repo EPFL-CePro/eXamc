@@ -4,7 +4,11 @@ from django import forms
 from django.conf import settings
 from django.core.validators import FileExtensionValidator
 
-from examc_app.forms.general import FileInputWidget, InlineRadioSelect
+from examc_app.forms.general import (
+    ExamcSelectMultiple,
+    FileInputWidget,
+    InlineRadioSelect,
+)
 
 ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
@@ -27,12 +31,16 @@ def image_choices() -> list[tuple[str, str]]:
     )
 
 
-def room_select(**attrs: str | int) -> forms.SelectMultiple:
-    """Multiple room picker; data-room-select is what the TypeScript looks for."""
-    return forms.SelectMultiple(attrs={"class": "form-select", "size": 8, "data-room-select": "", **attrs})
+def room_select(**attrs: str | int) -> ExamcSelectMultiple:
+    """Multiple room picker (<examc-select>, its value an array); data-room-select is what the TypeScript looks for."""
+    return ExamcSelectMultiple(
+        attrs={"data-room-select": "", **attrs},
+        placeholder="Search a room...",
+        empty_text="No room found",
+    )
 
 
-ROOM_HELP = "Select one or more rooms (Ctrl/Cmd + click). Rooms are used in alphabetical order."
+ROOM_HELP = "Select one or more rooms. Rooms are used in alphabetical order."
 
 
 class SeatingForm(forms.Form):

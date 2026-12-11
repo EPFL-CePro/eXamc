@@ -45,6 +45,8 @@ services:
       target: dev
     volumes:
       - ../frontend/app/:/app/frontend:z
+    environment:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     ports:
       - "127.0.0.1:5173:5173"
 

@@ -2,7 +2,7 @@ import type { MarkerBaseEditor } from '@markerjs/markerjs3';
 import { byId, isTyping } from './dom';
 import { onAreaCreated, onAreaShown } from './events';
 import { refreshActiveScheme } from './grading-schemes';
-import { applyColorToEditor, clearMarkers } from './markers';
+import { applyColorToEditor, clearMarkers, deleteSelectedMarkers } from './markers';
 import { state, type Tool } from './state';
 import { currentArea, drawingArea, markerWrapper } from './viewer/area';
 import { setPanMode } from './viewer/zoom-pan';
@@ -91,8 +91,10 @@ export function init(): void {
         button.addEventListener('click', () => activateTool(tool));
     });
 
-    // The color: kept for the next markers, and applied to the one being drawn
-    state.drawingColor = colorInput.value;
+    // The color: kept for the next markers, and applied to the one being drawn. It starts from state.drawingColor
+    colorInput.value = state.drawingColor;
+    colorButton.style.backgroundColor = state.drawingColor;
+
     colorButton.addEventListener('click', (event) => {
         event.stopPropagation();
         colorInput.click();
@@ -112,7 +114,7 @@ export function init(): void {
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Delete' && event.key !== 'Backspace') return;
         if (isTyping(event)) return;
-        currentArea().deleteSelectedMarkers();
+        deleteSelectedMarkers();
         event.preventDefault();
     });
 

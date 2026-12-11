@@ -1,5 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Exists, OuterRef, Q
+
 from examc_app.models import (
     PageMarkers,
     PagesGroup,
@@ -21,29 +23,40 @@ def decimal_value_changed(current_value, new_raw_value) -> bool:
     return Decimal(current_value) != new_value
 
 
-def pages_group_has_marker_activity(pages_group: PagesGroup) -> bool:
+def _review_activity() -> Q:
+    """
+    Matches the pages groups that have been reviewed: markers drawn on a student's copy (the correction box
+    doesn't count), a comment, a checked grading scheme box or a student report note.
+    Such a group is locked: its question, pages and grading scheme switch can't change, and it can't be deleted.
+    """
+    group = OuterRef("pk")
     return (
-        PageMarkers.objects
-        .filter(pages_group=pages_group)
-        .exclude(copie_no="CORR-BOX")
-        .exclude(markers__isnull=True)
-        .exclude(markers="")
-        .exists()
+        Q(Exists(
+            PageMarkers.objects
+            .filter(pages_group=group)
+            .exclude(copie_no="CORR-BOX")
+            .exclude(markers__isnull=True)
+            .exclude(markers="")
+        ))
+        | Q(Exists(PagesGroupComment.objects.filter(pages_group=group)))
+        | Q(Exists(PagesGroupGradingSchemeCheckedBox.objects.filter(pages_group=group)))
+        | Q(Exists(PagesGroupStudentReportNote.objects.filter(pages_group=group)))
+    )
+
+
+def locked_pages_group_ids(exam) -> set[int]:
+    """The ids of the exam's pages groups that have review activity, in one query."""
+    return set(
+        PagesGroup.objects.filter(exam=exam).filter(_review_activity()).values_list("pk", flat=True)
     )
 
 
 def pages_group_has_review_activity(pages_group: PagesGroup) -> bool:
-    return any((
-        pages_group_has_marker_activity(pages_group),
-        PagesGroupComment.objects.filter(pages_group=pages_group).exists(),
-        PagesGroupGradingSchemeCheckedBox.objects.filter(pages_group=pages_group).exists(),
-        PagesGroupStudentReportNote.objects.filter(pages_group=pages_group).exists(),
-    ))
+    return PagesGroup.objects.filter(pk=pages_group.pk).filter(_review_activity()).exists()
 
 
 def exam_has_review_activity(exam) -> bool:
-    pages_groups = PagesGroup.objects.filter(exam=exam)
-    return any(pages_group_has_review_activity(group) for group in pages_groups)
+    return PagesGroup.objects.filter(exam=exam).filter(_review_activity()).exists()
 
 
 def pages_group_settings_changed(existing_group, updated_group) -> bool:

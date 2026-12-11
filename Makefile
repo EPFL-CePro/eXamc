@@ -1,82 +1,78 @@
-# =======[ Ansible ]=======
-ANSIBLE_PLAYBOOK ?= ansible-playbook
-ANS_DIR          ?= ansible
-
-# Generate local .env via Ansible (Ask for Vault if needed)
-.PHONY: env
-env:
-	$(ANSIBLE_PLAYBOOK) $(ANS_DIR)/playbooks/render_env_local.yml \
-	  -e env=$(ENV) -e dest=$$(pwd)/$(ENV_FILE) --vault-id @prompt
-
-# Check .env exists. Otherwise suggest make env
-.PHONY: ensure-env
-ensure-env:
-	@if [ ! -f "$(ENV_FILE)" ]; then \
-	  echo "❌ $(ENV_FILE) not found. Generate with : make env ENV=$(ENV)"; \
-	  exit 1; \
-	fi
-
+# eXamc: development helpers
+#
+# Dev stack: compose.yml at the root (includes compose/compose.dev.yml and loads .env.dev)
+# Tests:     compose/compose.test.yml
+# Staging and prod are deployed with eXamc.ops, not with this Makefile.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+
 # =========[ Config ]=========
-# Usage : make <target> [ENV=dev] [PROJECT=examc]
-ENV ?= dev
-PROJECT ?= examc
-export ENV_FILE := .env.${ENV}
+ENV_FILE := .env.dev
 
-# Compose files per env (dev = dev.yml ; test/prod add other overrides)
-COMPOSE_FILES := -f compose/$(ENV).yml
-export COMPOSE_PROJECT_NAME := $(PROJECT)
+# Value of KEY in .env.dev (quotes removed), or the default
+env_get = $(or $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null | tail -n1 | tr -d "\"'"),$(2))
 
-# Enable mysql-dockerized profile **only** for dev
-ifeq ($(ENV),dev)
-  export COMPOSE_PROFILES := mysql-dockerized
-endif
+CADDY_PORT := $(call env_get,CADDY_PORT,8443)
+DB_NAME    := $(call env_get,MYSQL_DATABASE,examc)
+# Relative paths in .env.dev are relative to compose/, like in compose.dev.yml
+_secrets    := $(call env_get,SECRETS_DIR,./secrets)
+SECRETS_DIR := $(if $(filter /%,$(_secrets)),$(_secrets),compose/$(_secrets))
 
-# Optional Seed file (DB) ('make seed')
-SEED_FILE ?= deploy/db/dev-seed.sql.gz
+DUMP_DIR ?= compose/deploy/db
 
-# Export project name for stable names (networks/volumes/containers)
-export COMPOSE_PROJECT_NAME := $(PROJECT)
-
-# Helper Compose
-DC := docker compose --env-file .env.${ENV} $(COMPOSE_FILES)
+DC      := docker compose
+DC_TEST := docker compose -f compose/compose.test.yml
+# exec into the mysql service as root; the hardened MySQL image has no shell, so the password is read on the host
+MYSQL_EXEC = -e MYSQL_PWD="$$(cat $(SECRETS_DIR)/mysql_root_password)" mysql
 
 # =========[ Help ]=========
 .PHONY: help
 help:
-	@echo "Targets principaux :"
-	@echo "  make up              - build & starts everything (using ENV=$(ENV))"
-	@echo "  make build           - (re)builds & starts services"
-	@echo "  make tests           - starts tests (using compose/dev.yaml) config"
-	@echo "  make down            - stop everything"
-	@echo "  make reset           - stop + remove volumes (DB data!)"
-	@echo "  make ps              - status"
-	@echo "  make logs            - tail logs for all services"
+	@echo "Life cycle:"
+	@echo "  make up              build & start everything"
+	@echo "  make build           (re)build & start services"
+	@echo "  make tests           run the tests (compose/compose.test.yml)"
+	@echo "  make down            stop everything"
+	@echo "  make reset           stop + remove volumes (DB data!)"
+	@echo "  make ps              status"
+	@echo "  make logs            tail logs for all services"
 	@echo ""
-	@echo "  make django-shell    - shell inside django container"
-	@echo "  make makemigrations  - django makemigrations"
-	@echo "  make migrate         - django migrate"
-	@echo "  make collectstatic   - django collectstatic"
-	@echo "  make createsuperuser - django createsuperuser (interactif)"
+	@echo "Django:"
+	@echo "  make django-shell    shell inside the django container"
+	@echo "  make makemigrations  django makemigrations"
+	@echo "  make migrate         django migrate"
+	@echo "  make collectstatic   django collectstatic"
+	@echo "  make createsuperuser django createsuperuser"
 	@echo ""
-	@echo "  make health          - check /healthz via Nginx"
-	@echo "  make nginx-reload 	  - test & reload Nginx"
+	@echo "  make health          HEAD /healthz through Caddy"
+	@echo "  make open            open https://localhost:$(CADDY_PORT)"
 	@echo ""
-	@echo "  make seed            - importe le seed si DB vide (profil 'seed')"
-	@echo "  make dbshell         - mysql client (root) inside container"
-	@echo "  make dbdump          - export DB -> deploy/db/dump-YYYYmmdd_HHMMSS.sql.gz"
-	@echo "  make dbimport FILE=deploy/db/foo.sql.gz  - import .sql(.gz)"
+	@echo "Database ($(DB_NAME)):"
+	@echo "  make dbshell         mysql client (root)"
+	@echo "  make dbdump          export -> $(DUMP_DIR)/dump-YYYYmmdd_HHMMSS.sql.gz"
+	@echo "  make dbimport FILE=$(DUMP_DIR)/foo.sql.gz   import .sql(.gz)"
 	@echo ""
-	@echo "  make rebuild-django  - rebuild django service only"
-	@echo "  make prune           - prune dangling images"
-	@echo
-	@echo "Variables : ENV=dev|test|prod  PROJECT=$(PROJECT)  ENV_FILE=$(ENV_FILE)"
-	@echo "Exemples : make up ENV=test    |    make seed SEED_FILE=deploy/db/foo.sql.gz"
+	@echo "Dependencies (7-day release delay, nothing committed):"
+	@echo "  make update          update-python + update-frontend"
+	@echo "  make update-python   upgrade uv.lock, list newer pinned packages, pip-audit"
+	@echo "  make update-frontend pnpm update-all, check the Milkdown versions"
+	@echo ""
+	@echo "  make rebuild-django  rebuild the django service only"
+	@echo "  make prune           prune dangling images"
+	@echo "  make django-logs | celery-logs | beat-logs"
+
+# Check that .env.dev exists (written by eXamc.ops)
+.PHONY: ensure-env
+ensure-env:
+	@if [ ! -f "$(ENV_FILE)" ]; then \
+	  echo "❌ $(ENV_FILE) not found. Run the eXamc.ops playbook first (see README, Run in DEV)."; \
+	  exit 1; \
+	fi
 
 # =========[ Life cycle ]=========
-.PHONY: up build down reset ps logs
+.PHONY: up build tests down reset ps logs
 up: ensure-env
 	$(DC) up -d --build
 
@@ -84,7 +80,7 @@ build: ensure-env
 	$(DC) up -d --build
 
 tests:
-	docker compose -f compose/compose.test.yml up --force-recreate
+	$(DC_TEST) up --force-recreate
 
 down:
 	$(DC) down
@@ -98,81 +94,92 @@ ps:
 logs:
 	$(DC) logs -f --tail=200
 
-# =========[ Django utilities ]=========
+# =========[ Django ]=========
 .PHONY: django-shell migrate makemigrations collectstatic createsuperuser
 django-shell:
-	$(DC) exec django bash -lc 'exec bash'
+	$(DC) exec django bash
 
 migrate:
-	$(DC) exec -T django bash -lc 'python manage.py migrate --noinput'
+	$(DC) exec -T django python manage.py migrate --noinput
 
 makemigrations:
-	$(DC) exec -T django bash -lc 'python manage.py makemigrations'
+	$(DC) exec django python manage.py makemigrations
 
 collectstatic:
-	$(DC) exec -T django bash -lc 'python manage.py collectstatic --noinput'
+	$(DC) exec -T django python manage.py collectstatic --noinput
 
 createsuperuser:
-	$(DC) exec django bash -lc 'python manage.py createsuperuser'
+	$(DC) exec django python manage.py createsuperuser
 
-# =========[ Quick healthchecks ]=========
-.PHONY: health nginx-reload
+# =========[ Checks ]=========
+.PHONY: health open
 health:
-	@echo "Ping /healthz via Nginx (http://localhost:8000/healthz/)"
-	@curl -sfI http://localhost:8000/healthz/ || true
+	@code=$$(curl -sk -o /dev/null -w '%{http_code}' -I https://localhost:$(CADDY_PORT)/healthz); \
+	echo "HEAD https://localhost:$(CADDY_PORT)/healthz -> $$code"; \
+	[ "$$code" = 200 ]
 
-nginx-reload:
-	$(DC) exec nginx nginx -t
-	$(DC) exec nginx nginx -s reload
+open:
+	@python3 -m webbrowser "https://localhost:$(CADDY_PORT)" >/dev/null
 
-# =========[ Seed & DB ]=========
-.PHONY: seed dbshell dbdump dbimport
-seed:
-	@if [ ! -f "$(SEED_FILE)" ]; then echo "Seed file not found: $(SEED_FILE)"; exit 1; fi
-	$(DC) --profile seed run --rm db_seed
-
+# =========[ Database ]=========
+.PHONY: dbshell dbdump dbimport
 dbshell:
-	# Opem mysql client inside the MySQL container (use vars from $(ENV_FILE))
-	$(DC) exec mysql sh -lc 'mysql -uroot -p"$$MYSQL_ROOT_PASSWORD"'
+	$(DC) exec $(MYSQL_EXEC) mysql -uroot --default-character-set=utf8mb4 $(DB_NAME)
 
 dbdump:
-	@mkdir -p deploy/db
-	@ts=$$(date +%Y%m%d_%H%M%S); \
-	echo "Dump -> deploy/db/dump-$$ts.sql.gz"; \
-	$(DC) exec mysql sh -lc 'mysqldump --default-character-set=utf8mb4 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' | gzip -9 > deploy/db/dump-$$ts.sql.gz; \
-	echo "OK: deploy/db/dump-$$ts.sql.gz"
+	@mkdir -p $(DUMP_DIR)
+	@out=$(DUMP_DIR)/dump-$$(date +%Y%m%d_%H%M%S).sql.gz; \
+	$(DC) exec -T $(MYSQL_EXEC) mysqldump -uroot --default-character-set=utf8mb4 \
+	  --single-transaction --routines --triggers $(DB_NAME) | gzip -9 > "$$out"; \
+	echo "OK: $$out"
 
-# Import .sql.gz in DB (usage: make dbimport FILE=deploy/db/foo.sql.gz)
+# Usage: make dbimport FILE=compose/deploy/db/foo.sql.gz
 FILE ?=
 dbimport:
-	@if [ -z "$(FILE)" ]; then echo "Usage: make dbimport FILE=deploy/db/foo.sql.gz"; exit 1; fi
-	@if ! echo "$(FILE)" | grep -qE '\.sql(\.gz)?$$'; then echo "Le FILE doit être .sql ou .sql.gz"; exit 1; fi
-	@if ! [ -f "$(FILE)" ]; then echo "Fichier introuvable: $(FILE)"; exit 1; fi
-	@if echo "$(FILE)" | grep -q '\.gz$$'; then \
-	  echo "Import .sql.gz -> $$MYSQL_DATABASE"; \
-	  $(DC) exec -T mysql sh -lc 'gunzip -c - < /dev/stdin | mysql --default-character-set=utf8mb4 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' < "$(FILE)"; \
-	else \
-	  echo "Import .sql -> $$MYSQL_DATABASE"; \
-	  $(DC) exec -T mysql sh -lc 'mysql --default-character-set=utf8mb4 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' < "$(FILE)"; \
-	fi
-	@echo "Import terminé."
+	@if [ -z "$(FILE)" ]; then echo "Usage: make dbimport FILE=$(DUMP_DIR)/foo.sql.gz"; exit 1; fi
+	@if ! [[ "$(FILE)" =~ \.sql(\.gz)?$$ ]]; then echo "FILE must be .sql or .sql.gz"; exit 1; fi
+	@if [ ! -f "$(FILE)" ]; then echo "File not found: $(FILE)"; exit 1; fi
+	@echo "Import $(FILE) -> $(DB_NAME)"
+	@if [[ "$(FILE)" == *.gz ]]; then gunzip -c "$(FILE)"; else cat "$(FILE)"; fi \
+	  | $(DC) exec -T $(MYSQL_EXEC) mysql -uroot --default-character-set=utf8mb4 $(DB_NAME)
+	@echo "Import done."
+
+# =========[ Dependencies ]=========
+# Run in throwaway containers, without the entrypoint (no DB wait, no migrate): they work even when the stack is down,
+# and never change the environment of the running containers
+UV   := $(DC) run --rm --no-deps --entrypoint uv django
+PNPM := $(DC) run --rm --no-deps --entrypoint pnpm fe-runner
+# pip-audit checks the packages of uv.lock (all groups), not the installed ones: nothing is synced. Its cache goes to
+# /tmp (HOME may be /root, which platformdirs refuses)
+AUDIT_LOCK := uv export --frozen --all-groups --no-emit-project --quiet -o /tmp/requirements.txt \
+	&& uv run --no-sync pip-audit --disable-pip --cache-dir /tmp/pip-audit -r /tmp/requirements.txt
+
+.PHONY: update update-python update-frontend
+update: update-python update-frontend
+	@git status --short -- django/app/pyproject.toml django/app/uv.lock frontend/app/package.json frontend/app/pnpm-lock.yaml
+
+# Every package of uv.lock not pinned in pyproject.toml; the pinned ones with a newer version are only listed
+update-python:
+	$(UV) lock --upgrade
+	@echo "Pinned packages with a newer version (edit pyproject.toml to take them):"
+	@$(UV) tree --outdated --depth 1 --all-groups | grep latest || echo "  none"
+	$(DC) run --rm --no-deps --entrypoint sh django -c '$(AUDIT_LOCK)'
+
+# pnpm and the packages of package.json within their ranges; crepe and kit must stay on the same version
+update-frontend:
+	$(PNPM) update-all
+	$(PNPM) list @milkdown/crepe @milkdown/kit --depth 0
 
 # =========[ Maintenance ]=========
-.PHONY: prune rebuild-django rebuild-all
+.PHONY: prune rebuild-django
 prune:
 	docker image prune -f
 
 rebuild-django:
 	$(DC) up -d --build django
 
-rebuild-all:
-	$(DC) up -d --build
-
-# =========[ usefule shortcuts ]=========
-.PHONY: open django-logs celery-logs beat-logs
-open:
-	@python -c 'import webbrowser; webbrowser.open("http://127.0.0.1:8000")'
-
+# =========[ Logs ]=========
+.PHONY: django-logs celery-logs beat-logs
 django-logs:
 	$(DC) logs -f --tail=200 django
 

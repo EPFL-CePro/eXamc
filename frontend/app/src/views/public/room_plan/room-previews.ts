@@ -1,3 +1,5 @@
+import type { SelectElement } from "@examc/components/select";
+
 export interface RoomPreviewOptions {
     /** Called once per room block, when it is created (e.g. to make the plan clickable). */
     onCreate?: (block: HTMLElement, frame: HTMLElement, img: HTMLImageElement) => void;
@@ -12,7 +14,7 @@ function roomName(fileName: string): string {
 
 /** Both tabs: one plan in `list` per room selected in `select`. */
 export function initRoomPreviews(
-    select: HTMLSelectElement,
+    select: SelectElement,
     list: HTMLElement,
     template: HTMLTemplateElement,
     mapUrl: string,
@@ -46,7 +48,7 @@ export function initRoomPreviews(
 
     /** Add blocks for newly selected rooms and remove deselected ones. */
     const sync = (): void => {
-        const selected = Array.from(select.selectedOptions, (option) => option.value).filter(Boolean);
+        const selected = select.value;
 
         for (const [value, block] of blocks) {
             if (!selected.includes(value)) {
@@ -59,12 +61,14 @@ export function initRoomPreviews(
             const block = blocks.get(value) ?? createBlock(value);
             if (!block) continue;
             blocks.set(value, block);
-            list.appendChild(block); // re-appending keeps the blocks in selection order
+            list.appendChild(block); // re-appending keeps the blocks in the select's order (its chips' order)
         }
 
         onChange?.();
     };
 
     select.addEventListener("change", sync);
-    sync(); // also shows the rooms still selected after a POST re-render
+    // Once the element is defined (by the base bundle): before, it has no value. Also shows the rooms
+    // still selected after a POST re-render.
+    void customElements.whenDefined("examc-select").then(sync);
 }

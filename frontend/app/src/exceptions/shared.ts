@@ -21,3 +21,15 @@ export class ExamcError extends Error {
 export function isExamcError(value: unknown): value is ExamcError {
     return value instanceof ExamcError;
 }
+
+/**
+ * What to show the user for an error: an eXamc error's messages (without the line asking to contact support),
+ * another error's message, or `fallback`.
+ */
+export function errorText(error: unknown, fallback: string): string {
+    if (isExamcError(error)) {
+        return error.messages.filter((message) => message !== EXCEPTION_MESSAGE_CONTACT_SUPPORT).join(' ') || fallback;
+    }
+    const { detail, message } = (error ?? {}) as { detail?: unknown; message?: unknown };
+    return String(detail || message || fallback);
+}

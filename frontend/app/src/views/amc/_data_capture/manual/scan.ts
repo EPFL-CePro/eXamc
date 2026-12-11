@@ -1,4 +1,4 @@
-import { isExamcError } from '@examc/exceptions/shared.ts';
+import { errorText, isExamcError } from '@examc/exceptions/shared.ts';
 import { buildApiError } from '@examc/exceptions/api.ts';
 import { buildFrontendError } from '@examc/exceptions/frontend.ts';
 import { getJson, parseJson, postText } from '@examc/helpers/http.ts';
@@ -74,9 +74,12 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 async function fetchScanUrl({ copy, page }: PagePosition): Promise<string> {
     const response = await fetch(`${requireUrls().scanUrl}?${new URLSearchParams({ copy, page })}`);
-    const data = (await response.json()) as { url?: string; detail?: string };
+    // An error page may not be JSON
+    const data = (await response.json().catch(() => ({}))) as { url?: string; detail?: string };
 
-    if (!response.ok) throw buildApiError({ detail: data.detail ?? `Scan URL request failed: ${response.status}` });
+    if (!response.ok) {
+        throw buildApiError({ detail: `${data.detail ?? 'The scan couldn\'t be found.'} (error ${response.status})` });
+    }
     if (!data.url) throw buildApiError({ type: 'wrong-api-response', detail: "'url' key is missing in the server's response" });
     return data.url;
 }
@@ -232,8 +235,7 @@ export async function showPage(row: PageRow): Promise<void> {
         sequence = null;
         viewer?.clear();
         if (!isExamcError(error)) console.error(error);
-        const { detail, message } = (error ?? {}) as { detail?: unknown; message?: unknown };
-        viewer?.showMessage(String(detail ?? message ?? 'The scans could not be loaded.'));
+        viewer?.showMessage(errorText(error, 'The scans could not be loaded.'));
     }
 }
 

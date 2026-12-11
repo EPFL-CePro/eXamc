@@ -21,6 +21,7 @@ from examc_app.utils.amc_db_queries.layout import AmcLayoutDbManager
 from examc_app.utils.amc_functions import get_amc_project_path
 from examc_app.utils.global_functions import user_allowed
 from examc_app.utils.review_settings_guards import (
+    locked_pages_group_ids,
     pages_group_has_review_activity,
     pages_group_name_available,
 )
@@ -29,7 +30,6 @@ from examc_app.utils.view_context_helpers import (
 )
 from examc_app.views.review_views import (
     block_review_until_unrecognized_scans_assigned,
-    get_locked_pages_group_ids_for_exam,
 )
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,6 @@ class ReviewSettingsView(ExamPermissionAndRedirectMixin, DetailView):  # keep th
 
         # Without an AMC project, there are no questions to make pages groups of: the page shows a warning
         if not get_amc_project_path(exam):
-            view_context.update(locked_pages_group_ids=[])
             return view_context.as_dict()
 
         if reviewers_formset is None:
@@ -109,7 +108,6 @@ class ReviewSettingsView(ExamPermissionAndRedirectMixin, DetailView):  # keep th
             exam_reviewers_formset=reviewers_formset,
             exam_pages_groups_formset=pages_groups_formset,
             grading_schemes_pages_groups=PagesGroup.objects.filter(exam=exam, use_grading_scheme=True),
-            locked_pages_group_ids=get_locked_pages_group_ids_for_exam(exam),
             error_msg=error_msg,
         )
         return view_context.as_dict()
@@ -217,9 +215,13 @@ class ReviewSettingsView(ExamPermissionAndRedirectMixin, DetailView):  # keep th
 
     @staticmethod
     def _pages_groups_form_kwargs(exam: Exam) -> dict[str, Any]:
+        """
+        Arguments of each pages group form. The locks are computed on every request, so a group reviewed
+        between showing the page and saving it is locked on save too, and keeps its values.
+        """
         return {
             "questions_choices": _questions_choices(exam),
-            "locked_pages_group_ids": get_locked_pages_group_ids_for_exam(exam),
+            "locked_pages_group_ids": locked_pages_group_ids(exam),
             # A question used by another pages group is disabled in the select
             "used_question_names": list(
                 PagesGroup.objects.filter(exam=exam).values_list("group_name", flat=True)

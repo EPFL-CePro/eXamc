@@ -101,12 +101,12 @@ def generate_exam_stats(exam: Exam, progress_recorder: ProgressRecorder, process
                             round_int = 4
                         elif scale.rounding == 2 :
                             round_int = 2
-                        else :
+                        else:
                             round_int = 0
 
                         if scale.rounding == 3:
                             grade = Decimal((student.points+scale.points_to_add) / scale.total_points * (scale.max_grade-scale.min_grade) + scale.min_grade)
-                        else :
+                        else:
                             grade = Decimal(((student.points+scale.points_to_add) / scale.total_points * (scale.max_grade-scale.min_grade) + scale.min_grade)*round_int).quantize(Decimal(1),rounding=ROUND_HALF_UP) / round_int
 
                         # IF COMMON and specific indiv part calculation, recalc with formula
@@ -294,7 +294,7 @@ def generate_exam_stats(exam: Exam, progress_recorder: ProgressRecorder, process
     return process_number
 
 def get_answer_remark_html(question, di_ref):
-    upp_percent = 0;
+    upp_percent = 0
     di = (question.upper_correct - question.lower_correct) / di_ref
     if question.question_type.id == 4:
         max_answer_stat = AnswerStatistic.objects.filter(question=question).exclude(answer__exact='NONE').aggregate(max=Max('answer'))['max']

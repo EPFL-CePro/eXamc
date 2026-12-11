@@ -18,7 +18,7 @@ export class ScanPreviewModal extends ExamcModal {
      */
     private static imageHtml({ imageUrl, title }: { imageUrl: string; title: string }): string {
         const image = document.createElement('img');
-        image.className = 'img-fluid';
+        image.className = 'img-fluid shadow';  // the page stands out from the dialog
         image.style.maxHeight = '80vh';
         image.src = imageUrl;
         image.alt = title;

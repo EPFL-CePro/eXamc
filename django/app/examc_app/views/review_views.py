@@ -80,7 +80,6 @@ from examc_app.utils.review_functions import (
 from examc_app.utils.review_settings_guards import (
     decimal_value_changed,
     grading_scheme_has_usage,
-    pages_group_has_review_activity,
 )
 from examc_app.utils.review_upload_state import (
     get_pending_amc_import_upload_task_id,
@@ -135,14 +134,6 @@ class ReviewUnrecognizedScansBlockMixin:
         if response:
             return response
         return super().dispatch(request, *args, **kwargs)
-
-
-def get_locked_pages_group_ids_for_exam(exam):
-    return [
-        pages_group.pk
-        for pages_group in PagesGroup.objects.filter(exam=exam)
-        if pages_group_has_review_activity(pages_group)
-    ]
 
 
 @require_POST
@@ -324,60 +315,80 @@ def unrecognized_review_scans_table(request: HttpRequest, exam_pk: int):
     )
 
 
-@require_POST
-@exam_permission_required(["manage"])
-def assign_unrecognized_review_scan(request: HttpRequest, exam_pk: int) -> JsonResponse:
+def _assign_unrecognized_scan(exam, user, scan_id: str, copy_no: str, page_no: str, assignment_mode: str) -> str:
     """
-    Assigns an unrecognized scan to a copy and page.
+    Assigns an unrecognized scan of the exam to a copy and page, from the values of a row of the table.
 
-    :param request: The HTTP request, with ``scan_id``, ``copy_no``, ``page_no`` and ``assignment_mode``.
-    :param exam_pk: The primary key of the exam.
-
-    :return: ``message`` once assigned, or an error status with ``error``.
+    :return: The message for the user. Raises ValueError, with a message meant for the user, when it can't be assigned.
     """
-    exam = get_object_or_404(Exam, pk=exam_pk)
-
     # Numbers: positive integers only, so nothing else reaches the query or the file paths built from them.
     numbers = {}
-    for field, label in (("scan_id", "scan"), ("copy_no", "copy"), ("page_no", "page")):
-        value = request.POST.get(field, "").strip()
+    for field, value, label in (("scan_id", scan_id, "scan"), ("copy_no", copy_no, "copy"), ("page_no", page_no, "page")):
+        value = value.strip()
         if not value.isdecimal() or int(value) < 1:
-            return JsonResponse({"error": f"The {label} number must be a whole number of 1 or more."}, status=400)
+            raise ValueError(f"The {label} number must be a whole number of 1 or more.")
         numbers[field] = int(value)
 
     # The modes offered in the table's select.
-    assignment_mode = request.POST.get("assignment_mode", "")
     if assignment_mode not in ("normal", "extra"):
-        return JsonResponse({"error": "The mode must be a normal page or an extra page."}, status=400)
+        raise ValueError("The mode must be a normal page or an extra page.")
 
     unrecognized_scan = UnrecognizedReviewScan.objects.filter(
         pk=numbers["scan_id"], exam=exam, resolved=False
     ).first()
     if unrecognized_scan is None:
-        return JsonResponse({"error": "This scan doesn't exist or was already assigned or deleted."}, status=404)
+        raise ValueError("This scan doesn't exist or was already assigned or deleted.")
 
     try:
         assigned_scan = assign_unrecognized_review_scan_file(
-            unrecognized_scan,
-            numbers["copy_no"],
-            numbers["page_no"],
-            assignment_mode,
-            resolved_by=request.user,
+            unrecognized_scan, numbers["copy_no"], numbers["page_no"], assignment_mode, resolved_by=user,
         )
     except ValueError as exc:
-        # Raised for assignments that can't be made, with a message meant for the user.
-        return JsonResponse({"error": str(exc)}, status=400)
+        raise ValueError(f"{unrecognized_scan.filename}: {exc}") from exc
 
     if assigned_scan.assigned_mode == UnrecognizedReviewScan.ASSIGNMENT_MODE_EXTRA:
         page_label = pathlib.Path(assigned_scan.assigned_relative_path).stem.rsplit("_", 1)[-1]
     else:
         page_label = assigned_scan.assigned_page_no
+    return f"Assigned {assigned_scan.filename} to copy {assigned_scan.assigned_copy_no}, page {page_label}."
 
-    return JsonResponse({
-        "message": (
-            f"Assigned {assigned_scan.filename} to copy {assigned_scan.assigned_copy_no}, page {page_label}."
-        ),
-    })
+
+@require_POST
+@exam_permission_required(["manage"])
+def assign_unrecognized_review_scans(request: HttpRequest, exam_pk: int) -> JsonResponse:
+    """
+    Assigns one or more unrecognized scans, each to the copy and page of its row of the table. They're assigned in the
+    order received (the table's: the first page of a new copy creates it before the next ones).
+
+    :param request: The HTTP request, with ``scan_id``, ``copy_no``, ``page_no`` and ``assignment_mode`` once per
+        scan, in the same order.
+    :param exam_pk: The primary key of the exam.
+
+    :return: ``message``, the number of scans ``assigned`` and the ``errors`` of the scans that couldn't be assigned,
+        once at least one is assigned; otherwise an error status with ``error`` (and ``errors``). The page sends the
+        selected rows in batches, as Django refuses requests with more than DATA_UPLOAD_MAX_NUMBER_FIELDS fields.
+    """
+    exam = get_object_or_404(Exam, pk=exam_pk)
+    rows = [request.POST.getlist(field) for field in ("scan_id", "copy_no", "page_no", "assignment_mode")]
+    if not rows[0] or len({len(values) for values in rows}) != 1:
+        return JsonResponse({"error": "Select the scans to assign, then try again."}, status=400)
+
+    assigned: list[str] = []
+    errors: list[str] = []
+    # Each scan is assigned on its own: a later failure doesn't undo the files already moved.
+    for scan_id, copy_no, page_no, assignment_mode in zip(*rows):
+        try:
+            assigned.append(_assign_unrecognized_scan(exam, request.user, scan_id, copy_no, page_no, assignment_mode))
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    if not assigned:
+        # A single scan: its error is the answer
+        if len(errors) == 1:
+            return JsonResponse({"error": errors[0]}, status=400)
+        return JsonResponse({"error": "No scan could be assigned.", "errors": errors}, status=400)
+    message = assigned[0] if len(assigned) == 1 else f"Assigned {len(assigned)} scans."
+    return JsonResponse({"message": message, "assigned": len(assigned), "errors": errors})
 
 
 @exam_permission_required(["manage"])
