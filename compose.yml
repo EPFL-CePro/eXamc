@@ -1,2 +1,6 @@
-services:
-  
+# Runs the development environment for eXamc
+name: examc-dev
+
+include:
+  - path: compose/compose.dev.yml
+    env_file: .env.dev
