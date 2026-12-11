@@ -17,7 +17,7 @@ class ScaleForm(forms.ModelForm):
         }
         help_texts: ClassVar = {
             "points_to_add": "Added to every student's points before computing the grade.",
-            "rounding": "Precision of the grades (quarter points, half points, or no rounding).",
+            "rounding": "Grades are rounded to the nearest quarter or half point (halfway values round up), or not rounded.",
         }
         widgets: ClassVar = {
             "name": forms.TextInput(attrs={"placeholder": "e.g. Standard scale"}),
