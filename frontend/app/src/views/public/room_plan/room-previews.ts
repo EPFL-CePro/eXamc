@@ -63,6 +63,11 @@ export function roomOrder(list: HTMLElement): string[] {
     return roomBlocks(list).map((block) => block.dataset.value ?? "");
 }
 
+/** The rooms' names (without extension) in the order the plans are shown. */
+export function roomNames(list: HTMLElement): string[] {
+    return roomBlocks(list).map((block) => block.dataset.room ?? "");
+}
+
 /** Seats of all the rooms of `list`. */
 export function seatTotal(list: HTMLElement): SeatTotal {
     const result: SeatTotal = { total: 0, pending: 0, unknown: 0 };

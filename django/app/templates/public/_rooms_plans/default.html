@@ -1,7 +1,7 @@
 {# Default tab: the form is posted to the server, which returns the generated seat maps #}
 <div class="d-flex flex-wrap gap-5" data-room-plan-tab="default">
     <form id="default-form" method="post" enctype="multipart/form-data" novalidate
-          action="/generate_room_plan/"
+          action="/generate_room_plan/" data-url-defaults="{{ url_defaults.default }}"
           class="flex-grow-1" style="max-width: var(--form-base-width)">
         {% csrf_token %}
         {% include "public/_rooms_plans/_form_fields.html" %}

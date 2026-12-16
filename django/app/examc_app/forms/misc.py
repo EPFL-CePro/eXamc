@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from django import forms
 from django.conf import settings
 from django.core.validators import FileExtensionValidator
+from django.http import QueryDict
 
 from examc_app.forms.general import (
     ExamcSelectMultiple,
@@ -178,6 +179,19 @@ class SeatingForm(forms.Form):
         initial="circle",
     )
 
+    # Values match PDF_SINGLE / PDF_PER_ROOM in rooms_plans_views.py
+    pdf_output = forms.ChoiceField(
+        choices=[("single", "One PDF"), ("per_room", "One PDF per room")],
+        label="Download",
+        help_text="Choose how the seat maps are downloaded.",
+        widget=InlineRadioSelect(option_tooltips={
+            "single": "A single PDF with one page per room, in the order of the plans.",
+            "per_room": "A ZIP with a PDF for each room, numbered in the order of the plans "
+                        "(just the PDF when there is one room).",
+        }),
+        initial="single",
+    )
+
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
         rooms: list[str] | None = cleaned.get("csv_file")
@@ -214,3 +228,18 @@ class PeopleSearchForm(forms.Form):
         validators=[FileExtensionValidator(allowed_extensions=["xlsx"])],
         widget=FileInputWidget(accept=[".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
     )
+
+def rooms_from_query(query: QueryDict, key: str, choices: Iterable[tuple[str, str]]) -> list[str]:
+    """
+    The rooms in the URL (?rooms=CO_1,CM_1106: room names without extension, separated by commas;
+    repeating the parameter works too), as the values of the form's room choices ("CO_1.csv"), in
+    their order in the URL. Unknown rooms and repeats are left out.
+    """
+    by_name = {Path(value).stem.lower(): value for value, _ in choices}
+    rooms: list[str] = []
+    for value in query.getlist(key):
+        for room in value.split(","):
+            choice = by_name.get(room.strip().lower())
+            if choice and choice not in rooms:
+                rooms.append(choice)
+    return rooms
