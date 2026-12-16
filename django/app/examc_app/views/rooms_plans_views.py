@@ -2,7 +2,6 @@ import csv
 import logging
 import math
 import secrets
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +22,7 @@ from examc_app.forms.misc import (
 from examc_app.utils.rooms_plans_functions import (
     RoomPlan,
     RoomPlanError,
+    count_seats,
     generate_plans,
 )
 from examc_app.utils.view_context_helpers import ViewContext
@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 
 ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
-MAP_DIR = ROOMS_PLANS_ROOT / "map"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 
@@ -39,31 +38,12 @@ ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
 
 
-IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
-
 SeatRange = tuple[int, int]
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def csv_to_image_map(csv_dir: Path, image_dir: Path) -> dict[str, str]:
-    """Map each room CSV file name to the plan image with the same name (case-insensitive)."""
-    images = {
-        path.stem.lower(): path.name
-        for path in image_dir.iterdir()
-        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
-    }
-    return {
-        path.name: images[path.stem.lower()]
-        for path in csv_dir.glob("*.csv")
-        if path.stem.lower() in images
-    }
-
-
-CSV_TO_JPG_MAP = csv_to_image_map(CSV_DIR, MAP_DIR)
-
 
 def count_csv_lines(file_path: Path) -> int | None:
     """Number of non-empty rows in a CSV file, or None if it can't be read."""
@@ -278,16 +258,19 @@ class GenerateRoomPlanView(FormView):
 
         token = get_user_token(self.request)
 
-        # Room images
-        missing = [csv_file for csv_file in csv_files if csv_file not in CSV_TO_JPG_MAP]
+        # Room images: the image in map/ with the same name as the CSV (CO_1.csv -> CO_1.jpg),
+        # so new or renamed plans work without a code change
+        image_paths = [find_room_image(csv_file) for csv_file in csv_files]
+        missing = [csv_file for csv_file, path in zip(csv_files, image_paths) if path is None]
         if missing:
             return HttpResponse(f"No plan image found for: {', '.join(missing)}", status=404)
-        image_files = [CSV_TO_JPG_MAP[csv_file] for csv_file in csv_files]
+        image_files = [path.name for path in image_paths if path is not None]
 
         # Seats per room (each CSV is read once)
         seat_counts: list[int] = []
         for csv_file in csv_files:
-            count = count_csv_lines(CSV_DIR / csv_file)
+            count = count_seats(CSV_DIR / csv_file)
+
             if count is None:
                 return HttpResponse(f"Error reading CSV file: {csv_file}", status=500)
             seat_counts.append(count)
@@ -337,6 +320,10 @@ class GenerateRoomPlanView(FormView):
         # Only remove this user's previous exports, not everyone's
         remove_files(EXPORT_DIR, f"*_{token}_export.*")
 
+        # Download: one PDF, one page per room in the order of the plans
+        download = self.request.POST.get("action") == "download"
+        pdf_name = f"seat_map_{token}_export.pdf" if download else None
+
         try:
             generate_plans(
                 rooms,
@@ -344,18 +331,20 @@ class GenerateRoomPlanView(FormView):
                 skipping_option=skipping_option,
                 special_file=special_name,
                 shape=shape_to_draw,
+                pdf_file=pdf_name,
             )
         except RoomPlanError as error:
             return HttpResponse(f"Error during plan generation: {error}", status=500)
 
         export_paths = [EXPORT_DIR / room.export_file for room in rooms]
 
-        if self.request.POST.get("action") == "download":
-            zip_path = EXPORT_DIR / f"seat_map_{token}_export.zip"
-            with zipfile.ZipFile(zip_path, "w") as archive:
-                for export_path in export_paths:
-                    archive.write(export_path, export_path.name)
-            return FileResponse(zip_path.open("rb"), as_attachment=True, filename=zip_path.name)
+        if pdf_name:
+            return FileResponse(
+                (EXPORT_DIR / pdf_name).open("rb"),
+                as_attachment=True,
+                filename="seat_maps.pdf",
+                content_type="application/pdf",
+            )
 
         # "preview" (and the default). The bound form keeps room_order, so the plans
         # come back in the same order.
@@ -406,7 +395,7 @@ def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
     if csv_file is None and find_room_image(name) is None:
         raise Http404
 
-    seats = count_csv_lines(CSV_DIR / csv_file) if csv_file else None
+    seats = count_seats(CSV_DIR / csv_file) if csv_file else None
     return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
 
 
