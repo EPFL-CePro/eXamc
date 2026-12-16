@@ -14,12 +14,12 @@ dependencies = [
     "django-constance==4.5.0",
     "django-crispy-forms==2.7",
     "django-extensions==4.1",
-    "django-import-export==4.4.6",
+    "django-import-export==4.4.7",
     "django-maintenance-mode==0.23.0",
     "django-simple-history==3.13.0",
     "django-summernote==0.8.20.0",
     "django-vite==3.2.0",
-    "django==6.0.11",
+    "django==6.1.4",
     "djangorestframework==3.18.3",
     "docutils==0.23.1",
     "fpdf2==2.9.0",
@@ -36,7 +36,7 @@ dependencies = [
     "pandocfilters==1.5.1",
     "pillow==13.0.0",
     "pypandoc==1.17",
-    "pypdf==7.2.0",
+    "pypdf==7.3.1",
     "python-dotenv==1.2.4",
     "pytz==2026.6",
     "pyzbar==0.1.9",
@@ -44,7 +44,7 @@ dependencies = [
     "reportlab==5.1.3",
     "shapely==2.2.0",
     "unidecode==1.4.0",
-    "xmltodict==1.0.5",
+    "xmltodict==1.1.1",
 ]
 
 [dependency-groups]
