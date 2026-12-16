@@ -2,7 +2,8 @@ import csv
 import logging
 import math
 import statistics
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -36,7 +37,8 @@ PDF_PAGE_WIDTH = A4[0]
 MARK_SPACING_RATIO = 2 / 3
 MIN_MARK_RADIUS = 8
 MAX_MARK_RADIUS = 60
-DEFAULT_MARK_RADIUS = 11       # rooms with fewer than 2 seats (no spacing to measure)
+DEFAULT_MARK_RADIUS = 11       # reference size (line width), and the smallest fallback below
+FALLBACK_RADIUS_RATIO = 1 / 120  # fewer than 2 seats (no spacing to measure): radius = this x image width
 SQUARE_TO_CIRCLE = 9 / 11      # half side of a square mark, for a circle mark of radius 1
 MARK_FILL_OPACITY = 0.7        # white fill: the seat drawn on the plan shows through a little
 TEXT_WIDTH_FIT = 0.8           # the longest number takes at most this share of the mark's width
@@ -73,10 +75,20 @@ class SeatMark:
 
 
 @dataclass(frozen=True)
+class ManualRoom:
+    """One room of the Manual tab: labels placed by hand on its plan, in % of the image."""
+
+    image_file: str   # in map/
+    export_file: str  # base name of its files in export/ (its PDF is this name with .pdf)
+    labels: list[tuple[float, float, str]]  # (x %, y %, text)
+
+
+@dataclass(frozen=True)
 class RoomLayout:
     """What to draw on one plan: the same for the preview image and the PDF page."""
 
-    room: RoomPlan
+    image_file: str   # in map/
+    export_file: str  # preview image in export/; the room's own PDF is this name with .pdf
     width: int
     height: int
     radius: float
@@ -168,10 +180,11 @@ def read_skip_numbers(path: Path) -> set[int]:
 # Layout: which number goes where, and how big
 # ---------------------------------------------------------------------------
 
-def mark_radius(seats: Sequence[tuple[int, int]]) -> float:
+def mark_radius(seats: Sequence[tuple[int, int]], image_width: int) -> float:
     """
     Radius of a room's seat marks: from the median distance between each seat and its nearest
     neighbour (the median, so a few seats squeezed together or set apart don't decide the size).
+    With fewer than 2 seats, a share of the image's width.
     """
     nearest: list[float] = []
     for index, (x, y) in enumerate(seats):
@@ -181,7 +194,7 @@ def mark_radius(seats: Sequence[tuple[int, int]]) -> float:
             nearest.append(min(distances))
 
     if not nearest:
-        return DEFAULT_MARK_RADIUS
+        return min(max(image_width * FALLBACK_RADIUS_RATIO, DEFAULT_MARK_RADIUS), MAX_MARK_RADIUS)
     radius = statistics.median(nearest) * MARK_SPACING_RATIO / 2
     return min(max(radius, MIN_MARK_RADIUS), MAX_MARK_RADIUS)
 
@@ -235,10 +248,27 @@ def room_layout(room: RoomPlan, *, special_numbers: list[str] | None, skip_numbe
         if number > room.last_seat:
             break
 
-    radius = mark_radius(seats)  # from all the seats: the marks are the same size however many are numbered
+    # From all the seats: the marks are the same size however many are numbered
+    radius = mark_radius(seats, width)
+    return _sized_layout(room.image_file, room.export_file, width, height, radius, marks)
+
+
+def _sized_layout(image_file: str, export_file: str, width: int, height: int, radius: float,
+                  marks: list[SeatMark]) -> RoomLayout:
+    """The layout with a font size for each mark's text."""
     sizes = font_sizes_for([mark.text for mark in marks], radius)
     marks = [SeatMark(mark.x, mark.y, mark.text, size) for mark, size in zip(marks, sizes)]
-    return RoomLayout(room, width, height, radius, marks)
+    return RoomLayout(image_file, export_file, width, height, radius, marks)
+
+
+def manual_room_layout(room: ManualRoom) -> RoomLayout:
+    """A Manual room's labels on its plan, sized from the spacing of the labels themselves."""
+    with Image.open(MAP_DIR / room.image_file) as image:
+        width, height = image.size
+
+    marks = [SeatMark(round(x * width / 100), round(y * height / 100), text) for x, y, text in room.labels]
+    radius = mark_radius([(mark.x, mark.y) for mark in marks], width)
+    return _sized_layout(room.image_file, room.export_file, width, height, radius, marks)
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +288,7 @@ def _text_baseline(center_y: float, font_size: float) -> float:
 
 def _draw_preview(layout: RoomLayout, shape: str) -> None:
     """The plan with its seat marks as an image in export/, for the preview on the page."""
-    with Image.open(MAP_DIR / layout.room.image_file) as source:
+    with Image.open(MAP_DIR / layout.image_file) as source:
         image = source.convert("RGBA")
 
     # Marks on a transparent layer, so their fill can be partly transparent
@@ -280,7 +310,7 @@ def _draw_preview(layout: RoomLayout, shape: str) -> None:
             draw.text((x, y), mark.text, fill=TEXT_COLOR, anchor="mm", font=font)
 
     # RGB: red stays red on grayscale plans, and the preview can be saved as JPEG
-    Image.alpha_composite(image, overlay).convert("RGB").save(EXPORT_DIR / layout.room.export_file)
+    Image.alpha_composite(image, overlay).convert("RGB").save(EXPORT_DIR / layout.export_file)
 
 
 def _draw_pdf_page(pdf: Canvas, layout: RoomLayout, shape: str) -> None:
@@ -293,7 +323,7 @@ def _draw_pdf_page(pdf: Canvas, layout: RoomLayout, shape: str) -> None:
     pdf.scale(scale, scale)
 
     # A JPEG plan is embedded as it is: not resampled nor re-compressed, only scaled on the page
-    pdf.drawImage(str(MAP_DIR / layout.room.image_file), 0, 0, layout.width, layout.height, mask="auto")
+    pdf.drawImage(str(MAP_DIR / layout.image_file), 0, 0, layout.width, layout.height, mask="auto")
 
     r = layout.radius
     half = r * SQUARE_TO_CIRCLE
@@ -327,6 +357,39 @@ def _write_pdf(path: Path, layouts: Sequence[RoomLayout], shape: str, *, title: 
     return path
 
 
+def _write_pdfs(layouts: Sequence[RoomLayout], shape: str, *, pdf_file: str | None,
+                pdf_per_room: bool) -> list[Path]:
+    """
+    PDFs in export/: with pdf_file, a single PDF with one page per room, in order; with pdf_per_room,
+    one PDF per room, named like its layout's export_file with .pdf. Returns them in the order of `layouts`.
+    """
+    pdf_paths: list[Path] = []
+    if pdf_file:
+        pdf_paths.append(_write_pdf(EXPORT_DIR / pdf_file, layouts, shape, title="Seat maps"))
+    if pdf_per_room:
+        for layout in layouts:
+            path = EXPORT_DIR / Path(layout.export_file).with_suffix(".pdf").name
+            pdf_paths.append(_write_pdf(path, [layout], shape, title=Path(layout.image_file).stem))
+    return pdf_paths
+
+
+@contextmanager
+def _plan_errors() -> Iterator[None]:
+    """Turn file and font errors into a RoomPlanError with a message for the user."""
+    try:
+        _register_pdf_font()  # also gives the text widths used to size the numbers
+        yield
+    except TTFError as error:
+        logger.exception("Room plan font missing or unreadable")
+        raise RoomPlanError(f"Missing or unreadable font: {FONT_PATH.name}") from error
+    except FileNotFoundError as error:
+        logger.exception("Room plan file missing")
+        raise RoomPlanError(f"Missing file: {Path(str(error.filename)).name}") from error
+    except OSError as error:
+        logger.exception("Room plan generation failed")
+        raise RoomPlanError(f"Could not read or write a plan file: {error}") from error
+
+
 def generate_plans(
     rooms: Sequence[RoomPlan],
     *,
@@ -338,10 +401,8 @@ def generate_plans(
     pdf_per_room: bool = False,
 ) -> list[Path]:
     """
-    Draw the seat numbers of every room: a preview image per room in export/ (RoomPlan.export_file).
-
-    PDFs, in export/: with pdf_file, a single PDF with one page per room, in order; with pdf_per_room,
-    one PDF per room, named like its preview with .pdf. Returns the PDFs written, in the order of `rooms`.
+    Automatic tab: number the seats of every room and draw them, as a preview image per room in
+    export/ (RoomPlan.export_file), and as PDFs (see _write_pdfs). Returns the PDFs written.
 
     special_file is a file name in csv_special_numbers/, or "" for none. It holds the
     numbers to show (special numbering) or the numbers to skip (skip option).
@@ -352,9 +413,7 @@ def generate_plans(
     if numbering_option == "special" and special_path is None:
         raise RoomPlanError("Special numbering needs a special numbering CSV file.")
 
-    try:
-        _register_pdf_font()  # also gives the text widths used to size the numbers
-
+    with _plan_errors():
         # Read the special file once for all rooms
         special_numbers = (
             read_first_column(special_path) if numbering_option == "special" and special_path else None
@@ -369,25 +428,23 @@ def generate_plans(
         layouts = [
             room_layout(room, special_numbers=special_numbers, skip_numbers=skip_numbers) for room in rooms
         ]
-
         for layout in layouts:
             _draw_preview(layout, shape)
 
-        pdf_paths: list[Path] = []
-        if pdf_file:
-            pdf_paths.append(_write_pdf(EXPORT_DIR / pdf_file, layouts, shape, title="Seat maps"))
-        if pdf_per_room:
-            for layout in layouts:
-                path = EXPORT_DIR / Path(layout.room.export_file).with_suffix(".pdf").name
-                pdf_paths.append(_write_pdf(path, [layout], shape, title=Path(layout.room.image_file).stem))
-        return pdf_paths
+        return _write_pdfs(layouts, shape, pdf_file=pdf_file, pdf_per_room=pdf_per_room)
 
-    except TTFError as error:
-        logger.exception("Room plan font missing or unreadable")
-        raise RoomPlanError(f"Missing or unreadable font: {FONT_PATH.name}") from error
-    except FileNotFoundError as error:
-        logger.exception("Room plan file missing")
-        raise RoomPlanError(f"Missing file: {Path(str(error.filename)).name}") from error
-    except OSError as error:
-        logger.exception("Room plan generation failed")
-        raise RoomPlanError(f"Could not read or write a plan file: {error}") from error
+
+def generate_manual_plans(
+    rooms: Sequence[ManualRoom],
+    *,
+    shape: str,
+    pdf_file: str | None = None,
+    pdf_per_room: bool = False,
+) -> list[Path]:
+    """
+    Manual tab: draw the labels placed by hand on each plan, as PDFs (see _write_pdfs), with the same
+    marks as the Automatic tab. Returns the PDFs written. Raises RoomPlanError with a message for the user.
+    """
+    with _plan_errors():
+        layouts = [manual_room_layout(room) for room in rooms]
+        return _write_pdfs(layouts, shape, pdf_file=pdf_file, pdf_per_room=pdf_per_room)

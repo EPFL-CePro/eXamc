@@ -1,7 +1,16 @@
-import { zipSync } from "fflate";
-import html2canvas from "html2canvas-pro";
+/** One room of the Manual tab, as sent to the server: its labels, in % of the plan image. */
+export interface ManualRoomLabels {
+    /** The room's name, without extension ("CO_1"). */
+    room: string;
+    labels: { x: number; y: number; text: string }[];
+}
 
-const EXPORT_WIDTH = "1000px";
+export interface ManualPlansRequest {
+    rooms: ManualRoomLabels[];
+    shape: string;
+    /** "single" (one PDF) or "per_room" (a ZIP of one PDF per room). */
+    pdf_output: string;
+}
 
 function saveBlob(blob: Blob, fileName: string): void {
     const url = URL.createObjectURL(blob);
@@ -12,47 +21,38 @@ function saveBlob(blob: Blob, fileName: string): void {
     setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/** One room's plan with its labels as a JPG, rendered at a fixed width. Null if the plan is not loaded. */
-async function renderRoom(block: HTMLElement, exportLayout: HTMLElement): Promise<Blob | null> {
-    const frame = block.querySelector<HTMLElement>(".room-plan-frame");
-    const img = block.querySelector<HTMLImageElement>(".room-plan-frame img");
-    if (!frame || !img || img.classList.contains("d-none")) return null;
-
-    const clone = frame.cloneNode(true);
-    if (!(clone instanceof HTMLElement)) return null;
-    clone.style.width = EXPORT_WIDTH;
-    exportLayout.replaceChildren(clone);
-
-    const canvas = await html2canvas(clone);
-    return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+/** The file name in a Content-Disposition header (attachment; filename="seat_maps.pdf"), if any. */
+function fileNameFrom(header: string | null): string | null {
+    if (!header) return null;
+    const encoded = /filename\*=(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+    if (encoded?.[1]) {
+        try {
+            return decodeURIComponent(encoded[1]);
+        } catch {
+            // fall back to the plain name
+        }
+    }
+    return /filename="?([^";]+)"?/.exec(header)?.[1] ?? null;
 }
 
-/** One room: a JPG. Several rooms: a ZIP with one JPG per room. */
-export async function downloadPlans(list: HTMLElement, exportLayout: HTMLElement, fileName: string): Promise<void> {
-    const images: { name: string; blob: Blob }[] = [];
+/**
+ * Manual tab download: the server draws the labels on the plans, with the same marks as the
+ * Automatic tab, and returns a PDF (or a ZIP of PDFs), saved here.
+ * Throws an Error with the server's message (meant for the user) if it fails.
+ */
+export async function downloadManualPlans(url: string, csrfToken: string, request: ManualPlansRequest): Promise<void> {
+    const response = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+        body: JSON.stringify(request),
+    });
 
-    try {
-        for (const block of list.querySelectorAll<HTMLElement>(".room-plan")) {
-            const blob = await renderRoom(block, exportLayout);
-            if (blob) images.push({ name: `${block.dataset.room ?? "plan"}.jpg`, blob });
-        }
-    } finally {
-        exportLayout.replaceChildren();
+    if (!response.ok) {
+        const message = (await response.text()).trim();
+        throw new Error(message || `The download failed (error ${response.status}).`);
     }
 
-    const [first] = images;
-    if (!first) return;
-
-    if (images.length === 1) {
-        saveBlob(first.blob, `${fileName}.jpg`);
-        return;
-    }
-
-    // JPGs are already compressed, so store them as-is (level 0)
-    const files: Record<string, Uint8Array> = {};
-    for (const { name, blob } of images) {
-        files[name] = new Uint8Array(await blob.arrayBuffer());
-    }
-    const zipped = zipSync(files, { level: 0 });
-    saveBlob(new Blob([new Uint8Array(zipped)], { type: "application/zip" }), `${fileName}.zip`);
+    const blob = await response.blob();
+    saveBlob(blob, fileNameFrom(response.headers.get("Content-Disposition")) ?? "seat_maps.pdf");
 }

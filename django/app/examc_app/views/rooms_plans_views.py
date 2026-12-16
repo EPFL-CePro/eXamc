@@ -10,9 +10,11 @@ from typing import Any
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http.response import HttpResponseBase
 from django.shortcuts import render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView
 
 from examc_app.forms.misc import (
@@ -25,9 +27,11 @@ from examc_app.forms.misc import (
     rooms_from_query,
 )
 from examc_app.utils.rooms_plans_functions import (
+    ManualRoom,
     RoomPlan,
     RoomPlanError,
     count_seats,
+    generate_manual_plans,
     generate_plans,
 )
 from examc_app.utils.url_settings import (
@@ -43,7 +47,14 @@ CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 
+# Values of the forms' pdf_output
+PDF_SINGLE = "single"
 PDF_PER_ROOM = "per_room"
+
+# Limits of a Manual tab request
+MAX_MANUAL_ROOMS = 200
+MAX_LABELS_PER_ROOM = 2000
+MAX_LABEL_LENGTH = 30
 
 ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
@@ -205,6 +216,7 @@ def seat_ranges(
 
     return ranges
 
+
 def get_user_token(request: HttpRequest) -> str:
     token: str | None = request.session.get("user_token")
     if token is None:
@@ -223,14 +235,89 @@ def export_file_name(image_file: str, token: str) -> str:
     return f"{Path(image_file).stem}_{token}_export.jpg"
 
 
+def pdf_download(pdf_paths: list[Path], room_names: list[str], *, per_room: bool, zip_path: Path) -> FileResponse:
+    """
+    The PDFs as a download: the single PDF, the room's PDF when there is one room, or a ZIP with
+    one PDF per room, numbered so the files list in the order of the plans.
+    """
+    if len(pdf_paths) == 1:
+        name = f"{room_names[0]}.pdf" if per_room else "seat_maps.pdf"
+        return FileResponse(pdf_paths[0].open("rb"), as_attachment=True, filename=name,
+                            content_type="application/pdf")
+
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        for index, (name, pdf_path) in enumerate(zip(room_names, pdf_paths), start=1):
+            archive.write(pdf_path, f"{index:02d}_{name}.pdf")
+    return FileResponse(zip_path.open("rb"), as_attachment=True, filename="seat_maps.zip")
+
+
+def parse_manual_request(payload: Any, token: str) -> tuple[list[ManualRoom], str, str]:
+    """
+    A Manual tab request, as sent by plan-export.ts:
+
+        {"rooms": [{"room": "CO_1", "labels": [{"x": 12.5, "y": 40.1, "text": "1"}, ...]}, ...],
+         "shape": "circle", "pdf_output": "single"}
+
+    x and y are in % of the plan image. Returns (rooms, shape, pdf_output).
+    Raises ValueError with a message for the user.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid request.")
+
+    shapes = {value for value, _ in SeatingSpecialForm.base_fields["shape_to_draw"].choices}
+    shape = payload.get("shape", "circle")
+    if shape not in shapes:
+        raise ValueError(f"Unknown shape: {shape}")
+
+    pdf_output = payload.get("pdf_output", PDF_SINGLE)
+    if pdf_output not in (PDF_SINGLE, PDF_PER_ROOM):
+        raise ValueError(f"Unknown download option: {pdf_output}")
+
+    rooms_data = payload.get("rooms")
+    if not isinstance(rooms_data, list) or not rooms_data:
+        raise ValueError("Select at least one room.")
+    if len(rooms_data) > MAX_MANUAL_ROOMS:
+        raise ValueError(f"At most {MAX_MANUAL_ROOMS} rooms at a time.")
+
+    rooms: list[ManualRoom] = []
+    for room_data in rooms_data:
+        if not isinstance(room_data, dict):
+            raise ValueError("Invalid request.")
+        name = str(room_data.get("room", ""))
+        image = find_room_image(name)
+        if image is None:
+            raise ValueError(f"No plan image found for: {name}")
+
+        labels_data = room_data.get("labels", [])
+        if not isinstance(labels_data, list) or len(labels_data) > MAX_LABELS_PER_ROOM:
+            raise ValueError(f"{name}: at most {MAX_LABELS_PER_ROOM} labels per room.")
+
+        labels: list[tuple[float, float, str]] = []
+        for label in labels_data:
+            try:
+                x, y = float(label["x"]), float(label["y"])
+                text = str(label["text"])[:MAX_LABEL_LENGTH]
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"{name}: invalid label.") from error
+            if not (0 <= x <= 100 and 0 <= y <= 100):  # also refuses NaN and infinities
+                raise ValueError(f"{name}: a label is outside the plan.")
+            labels.append((x, y, text))
+
+        # Files of the Manual tab end in _manual, so they don't replace the Automatic tab's previews
+        rooms.append(ManualRoom(image.name, f"{image.stem}_{token}_manual.jpg", labels))
+
+    return rooms, shape, pdf_output
+
+
 # ---------------------------------------------------------------------------
 # View
 # ---------------------------------------------------------------------------
 
 class GenerateRoomPlanView(FormView):
     """
-    One page with two tabs: "default" (this form, generated on the server) and
-    "special" (labels placed in the browser). Open on the special tab with
+    One page with two tabs: "default" (this form: seats numbered and drawn on the server) and
+    "special" (labels placed by hand in the browser, drawn on the server by
+    generate_manual_room_plans()). Open on the special tab with
     GenerateRoomPlanView.as_view(extra_context={"curr_tab": "special"}).
     """
 
@@ -280,7 +367,9 @@ class GenerateRoomPlanView(FormView):
 
         return view_context.as_dict()
 
-    def form_valid(self, form: SeatingForm) -> HttpResponse:
+    # Returns a FileResponse for downloads: django-stubs types form_valid() as returning an HttpResponse,
+    # which a FileResponse isn't (both are HttpResponseBase, and Django accepts either)
+    def form_valid(self, form: SeatingForm) -> HttpResponseBase:  # pyright: ignore[reportIncompatibleMethodOverride]
         data = form.cleaned_data
         # Already in the order of the plans on the page (SeatingForm.clean)
         csv_files: list[str] = data["csv_file"]
@@ -377,17 +466,12 @@ class GenerateRoomPlanView(FormView):
         export_paths = [EXPORT_DIR / room.export_file for room in rooms]
 
         if download:
-            if len(pdf_paths) == 1:
-                name = "seat_maps.pdf" if pdf_name else f"{Path(rooms[0].image_file).stem}.pdf"
-                return FileResponse(pdf_paths[0].open("rb"), as_attachment=True, filename=name,
-                                    content_type="application/pdf")
-
-            # One PDF per room: numbered so the files list in the order of the plans
-            zip_path = EXPORT_DIR / f"seat_map_{token}_export.zip"
-            with zipfile.ZipFile(zip_path, "w") as archive:
-                for index, (room, pdf_path) in enumerate(zip(rooms, pdf_paths), start=1):
-                    archive.write(pdf_path, f"{index:02d}_{Path(room.image_file).stem}.pdf")
-            return FileResponse(zip_path.open("rb"), as_attachment=True, filename="seat_maps.zip")
+            return pdf_download(
+                pdf_paths,
+                [Path(room.image_file).stem for room in rooms],
+                per_room=per_room,
+                zip_path=EXPORT_DIR / f"seat_map_{token}_export.zip",
+            )
 
         # "preview" (and the default). The bound form keeps room_order, so the plans
         # come back in the same order.
@@ -442,6 +526,39 @@ def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
     return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
 
 
+@require_POST
+def generate_manual_room_plans(request: HttpRequest) -> HttpResponseBase:
+    """Manual tab: the PDFs of the labels placed by hand (JSON request, see parse_manual_request())."""
+    try:
+        payload = json.loads(request.body)
+    except ValueError:  # also an encoding error
+        return HttpResponseBadRequest("Invalid request.")
+
+    token = get_user_token(request)
+    try:
+        rooms, shape, pdf_output = parse_manual_request(payload, token)
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+
+    per_room = pdf_output == PDF_PER_ROOM
+    pdf_name = None if per_room else f"seat_map_{token}_manual.pdf"
+
+    # Only this user's previous Manual files
+    remove_files(EXPORT_DIR, f"*_{token}_manual.*")
+
+    try:
+        pdf_paths = generate_manual_plans(rooms, shape=shape, pdf_file=pdf_name, pdf_per_room=per_room)
+    except RoomPlanError as error:
+        return HttpResponse(f"Error during plan generation: {error}", status=500)
+
+    return pdf_download(
+        pdf_paths,
+        [Path(room.image_file).stem for room in rooms],
+        per_room=per_room,
+        zip_path=EXPORT_DIR / f"seat_map_{token}_manual.zip",
+    )
+
+
 def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> FileResponse:
     """
     Serve a room plan image.
@@ -477,4 +594,3 @@ def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> File
         return FileResponse(path.open("rb"))
 
     raise Http404
-

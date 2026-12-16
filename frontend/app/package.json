@@ -56,7 +56,6 @@
     "datatables.net-columncontrol-bs5": "^2.1.3",
     "datatables.net-keytable-bs5": "^3.1.2",
     "datatables.net-select-bs5": "^4.1.1",
-    "fflate": "^0.8.4",
     "html2canvas-pro": "^2.6.6",
     "jquery-comments": "^1.0.1",
     "jspdf": "^4.2.1",

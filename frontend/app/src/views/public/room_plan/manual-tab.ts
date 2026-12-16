@@ -1,6 +1,6 @@
 import type { SelectElement } from "@examc/components/select/index.ts";
 
-import { downloadPlans } from "./plan-export";
+import { downloadManualPlans, type ManualRoomLabels } from "./plan-export";
 import { setupZoom } from "./plan-zoom";
 import { initRoomPreviews } from "./room-previews";
 
@@ -15,10 +15,15 @@ export interface ManualTabElements {
     prefixInput: HTMLInputElement;
     downloadButton: HTMLButtonElement;
     undoButton: HTMLButtonElement;
-    exportLayout: HTMLElement;
+    /** Where a download error is shown. */
+    downloadError: HTMLElement | null;
 }
 
 export interface ManualTabOptions {
+    /** URL of the server view that makes the PDFs (generate_manual_room_plans). */
+    pdfUrl: string;
+    /** Django's CSRF token, sent with the download request. */
+    csrfToken: string;
     /** URL of a plan's metadata (seat count), "__file__" replaced by the room's name. */
     infoUrl?: string | undefined;
     /** Called when the rooms change (added, removed, moved, seat count arrived), e.g. to update the total. */
@@ -46,12 +51,11 @@ export function initManualTab(
     el: ManualTabElements,
     template: HTMLTemplateElement,
     mapUrl: string,
-    fileName: string,
-    { infoUrl, onRoomsChange }: ManualTabOptions = {},
+    { pdfUrl, csrfToken, infoUrl, onRoomsChange }: ManualTabOptions,
 ): void {
-    const { list, prefixInput, downloadButton, undoButton, exportLayout } = el;
+    const { list, prefixInput, downloadButton, undoButton } = el;
 
-    // Nothing is sent to the server from this tab: pressing Enter in the prefix field must not reload the page
+    // The form is never submitted: the download is sent by the script
     el.form.addEventListener("submit", (event) => event.preventDefault());
 
     /** Labels in the order they were placed, for Undo. */
@@ -134,11 +138,45 @@ export function initManualTab(
 
     // ---------- Events ----------
 
-    downloadButton.addEventListener("click", () => {
-        downloadButton.disabled = true;
-        void downloadPlans(list, exportLayout, fileName).finally(() => {
-            downloadButton.disabled = false;
+    /** The value of a radio group of the form (its names carry the form's prefix, e.g. "special-"). */
+    const checkedValue = (fieldName: string, fallback: string): string =>
+        el.form.querySelector<HTMLInputElement>(`input[type="radio"][name$="${fieldName}"]:checked`)?.value ?? fallback;
+
+    /** Each room's labels, rooms in the order of the plans, labels in the order they were placed. */
+    const roomsLabels = (): ManualRoomLabels[] =>
+        Array.from(list.children).flatMap((block) => {
+            const room = block instanceof HTMLElement ? block.dataset.room : undefined;
+            if (!room) return [];
+            const labels = Array.from(frames.get(block)?.querySelectorAll<HTMLDivElement>(".print-label") ?? [])
+                .map((label) => ({
+                    x: Number(label.dataset.percentX),
+                    y: Number(label.dataset.percentY),
+                    text: label.textContent ?? "",
+                }));
+            return [{ room, labels }];
         });
+
+    downloadButton.addEventListener("click", () => {
+        const rooms = roomsLabels();
+        if (rooms.length === 0) return;
+
+        downloadButton.disabled = true;
+        el.downloadError?.classList.add("d-none");
+
+        void downloadManualPlans(pdfUrl, csrfToken, {
+            rooms,
+            shape: checkedValue("shape_to_draw", "circle"),
+            pdf_output: checkedValue("pdf_output", "single"),
+        })
+            .catch((error: unknown) => {
+                if (el.downloadError) {
+                    el.downloadError.textContent = error instanceof Error ? error.message : String(error);
+                    el.downloadError.classList.remove("d-none");
+                }
+            })
+            .finally(() => {
+                downloadButton.disabled = false;
+            });
     });
 
     undoButton.addEventListener("click", undo);

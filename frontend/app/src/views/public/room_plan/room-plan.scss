@@ -60,10 +60,3 @@
     white-space: nowrap;
     pointer-events: none; // a click on a label goes to the plan below, so labels can be placed close together
 }
-
-// Off-screen copy of a plan rendered by html2canvas for the Manual download
-#export-layout {
-    position: fixed;
-    top: 0;
-    left: -10000px;
-}
