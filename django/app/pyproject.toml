@@ -1,7 +1,7 @@
 [project]
 name = "examc"
 version = "2.4.8"
-requires-python = "==3.15.3"
+requires-python = "==3.15.2"
 
 dependencies = [
     "asgiref==3.13.0",
