@@ -1,11 +1,19 @@
 import csv
 import logging
+import math
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib.colors import black, red, white
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFError, TTFont
+from reportlab.pdfgen.canvas import Canvas
 
 logger = logging.getLogger(__name__)
 
@@ -15,13 +23,30 @@ CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 FONT_PATH = ROOMS_PLANS_ROOT / "NotoSans-Bold.ttf"
+FONT_NAME = "NotoSans-Bold"  # as registered in the PDF
 
-FONT_SIZE = 10
-CIRCLE_RADIUS = 11
-SQUARE_HALF_SIDE = 9
+# Every PDF page is A4 wide, its height following the plan's proportions. The plan is scaled when it
+# is drawn on the page, not resampled: the PDF keeps the image's full resolution.
+PDF_PAGE_WIDTH = A4[0]
+
+# ---- Seat marks -------------------------------------------------------------
+# Sizes are in pixels of the plan image (scaled with the plan on the PDF page).
+# A mark's diameter is MARK_SPACING_RATIO x the room's typical distance between neighbouring seats,
+# so marks scale with each plan and leave a gap between them (2/3: a gap of half a mark).
+MARK_SPACING_RATIO = 2 / 3
+MIN_MARK_RADIUS = 8
+MAX_MARK_RADIUS = 60
+DEFAULT_MARK_RADIUS = 11       # rooms with fewer than 2 seats (no spacing to measure)
+SQUARE_TO_CIRCLE = 9 / 11      # half side of a square mark, for a circle mark of radius 1
+MARK_FILL_OPACITY = 0.7        # white fill: the seat drawn on the plan shows through a little
+TEXT_WIDTH_FIT = 0.8           # the longest number takes at most this share of the mark's width
+TEXT_HEIGHT_FIT = 1.1          # font size at most this x the radius
+TEXT_OUTLIER_WIDTH = 1.5       # labels wider than this x the median get a smaller font of their own
+OUTLINE_COLOR = "black"
 TEXT_COLOR = "red"
 
-Font = ImageFont.FreeTypeFont | ImageFont.ImageFont
+# Accepted headers of a seat file (any case); a file can also have no header
+SEAT_HEADERS = (["x", "y"], ["x", "y", "label"])
 
 
 class RoomPlanError(Exception):
@@ -33,10 +58,29 @@ class RoomPlan:
     """One room to draw: plan image, seat coordinates, output file and seat range."""
 
     image_file: str   # in map/
-    csv_file: str     # in csv/, one "x,y" row per seat
-    export_file: str  # written to export/
+    csv_file: str     # in csv/, one "x,y" or "x,y,label" row per seat (see read_seat_coordinates)
+    export_file: str  # preview image written to export/
     first_seat: int
     last_seat: int
+
+
+@dataclass(frozen=True)
+class SeatMark:
+    x: int
+    y: int
+    text: str
+    font_size: float = 0
+
+
+@dataclass(frozen=True)
+class RoomLayout:
+    """What to draw on one plan: the same for the preview image and the PDF page."""
+
+    room: RoomPlan
+    width: int
+    height: int
+    radius: float
+    marks: list[SeatMark]
 
 
 # ---------------------------------------------------------------------------
@@ -44,20 +88,66 @@ class RoomPlan:
 # ---------------------------------------------------------------------------
 
 def _read_rows(path: Path) -> list[list[str]]:
-    """Non-empty CSV rows, with every cell stripped."""
-    with path.open(newline="") as file:
-        rows = ([cell.strip() for cell in row] for row in csv.reader(file))
-        return [row for row in rows if any(row)]
+    """Non-empty CSV rows, with every cell stripped. Raises OSError if the file can't be opened."""
+    try:
+        # utf-8-sig: a BOM (added by Excel) isn't part of the first cell
+        with path.open(newline="", encoding="utf-8-sig") as file:
+            rows = ([cell.strip() for cell in row] for row in csv.reader(file))
+            return [row for row in rows if any(row)]
+    except UnicodeDecodeError as error:
+        raise RoomPlanError(f"{path.name}: not a UTF-8 text file") from error
+
+
+def _is_number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
 
 
 def read_seat_coordinates(path: Path) -> list[tuple[int, int]]:
-    coordinates: list[tuple[int, int]] = []
-    for row_no, row in enumerate(_read_rows(path), start=1):
+    """
+    The seats of a room plan, in numbering order: the (x, y) of each seat, in pixels of the plan image.
+
+    Rows are "x,y" or "x,y,label". A first row that isn't numbers is a header ("x,y" or "x,y,label",
+    any case) and is skipped. When every seat has a number as its label, seats are sorted by label,
+    so rows saved out of order still number right; otherwise they stay in row order.
+    Raises RoomPlanError if a row is wrong, OSError if the file can't be opened.
+    """
+    rows = _read_rows(path)
+
+    if rows and not _is_number(rows[0][0]):
+        header = rows.pop(0)
+        if [name.lower() for name in header] not in SEAT_HEADERS:
+            raise RoomPlanError(f"{path.name}, row 1: expected the header \"x,y\" or \"x,y,label\", "
+                                f"got \"{','.join(header)}\"")
+        first_row_no = 2
+    else:
+        first_row_no = 1
+
+    seats: list[tuple[int, int, str]] = []
+    for row_no, row in enumerate(rows, start=first_row_no):
         try:
-            coordinates.append((round(float(row[0])), round(float(row[1]))))
+            x, y = round(float(row[0])), round(float(row[1]))
         except (IndexError, ValueError) as error:
-            raise RoomPlanError(f"{path.name}, row {row_no}: expected \"x,y\", got \"{','.join(row)}\"") from error
-    return coordinates
+            raise RoomPlanError(f"{path.name}, row {row_no}: expected \"x,y\" or \"x,y,label\", "
+                                f"got \"{','.join(row)}\"") from error
+        seats.append((x, y, row[2] if len(row) > 2 else ""))
+
+    if seats and all(label.isdigit() for _, _, label in seats):
+        seats.sort(key=lambda seat: int(seat[2]))  # sort() is stable: equal labels keep their row order
+
+    return [(x, y) for x, y, _ in seats]
+
+
+def count_seats(path: Path) -> int | None:
+    """Number of seats of a room plan, counted the way they are drawn (None if the file can't be read)."""
+    try:
+        return len(read_seat_coordinates(path))
+    except (RoomPlanError, OSError):
+        logger.warning("Can't count the seats of %s", path, exc_info=True)
+        return None
 
 
 def read_first_column(path: Path) -> list[str]:
@@ -75,35 +165,62 @@ def read_skip_numbers(path: Path) -> set[int]:
 
 
 # ---------------------------------------------------------------------------
-# Drawing
+# Layout: which number goes where, and how big
 # ---------------------------------------------------------------------------
 
-def _draw_seat(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, shape: str, font: Font) -> None:
-    if shape == "circle":
-        r = CIRCLE_RADIUS
-        draw.ellipse([(x - r, y - r), (x + r, y + r)], fill="white", outline="black")
-    elif shape == "square":
-        h = SQUARE_HALF_SIDE
-        draw.rectangle([(x - h, y - h), (x + h, y + h)], fill="white", outline="black")
+def mark_radius(seats: Sequence[tuple[int, int]]) -> float:
+    """
+    Radius of a room's seat marks: from the median distance between each seat and its nearest
+    neighbour (the median, so a few seats squeezed together or set apart don't decide the size).
+    """
+    nearest: list[float] = []
+    for index, (x, y) in enumerate(seats):
+        distances = [math.dist((x, y), other) for other_index, other in enumerate(seats) if other_index != index]
+        distances = [distance for distance in distances if distance > 0]  # duplicate coordinates
+        if distances:
+            nearest.append(min(distances))
 
-    draw.text((x + 1, y), text, fill=TEXT_COLOR, anchor="mm", font=font)
+    if not nearest:
+        return DEFAULT_MARK_RADIUS
+    radius = statistics.median(nearest) * MARK_SPACING_RATIO / 2
+    return min(max(radius, MIN_MARK_RADIUS), MAX_MARK_RADIUS)
 
 
-def _draw_room(
-    room: RoomPlan,
-    *,
-    special_numbers: list[str] | None,
-    skip_numbers: set[int],
-    shape: str,
-    font: Font,
-) -> None:
-    # RGB so red text stays red on grayscale plans, and PNG/palette plans can be saved as JPEG
-    with Image.open(MAP_DIR / room.image_file) as source:
-        image = source.convert("RGB")
-    draw = ImageDraw.Draw(image)
+def _register_pdf_font() -> None:
+    if FONT_NAME not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_PATH)))
 
+
+def font_sizes_for(texts: Sequence[str], radius: float) -> list[float]:
+    """
+    A font size for each label, so it fits inside its mark. The room's labels share one size, the
+    largest at which they all fit, so numbers look alike. A label much wider than the others (e.g. a
+    long special number) doesn't shrink them all: it gets a smaller size of its own.
+    """
+    height_limit = radius * TEXT_HEIGHT_FIT
+    max_width = 2 * radius * TEXT_WIDTH_FIT
+    widths = [pdfmetrics.stringWidth(text, FONT_NAME, 1) for text in texts]  # at font size 1
+
+    def fit(width: float) -> float:
+        return min(height_limit, max_width / width) if width else height_limit
+
+    shown = [width for width in widths if width > 0]
+    if not shown:
+        return [height_limit for _ in texts]
+    usual_limit = statistics.median(shown) * TEXT_OUTLIER_WIDTH
+    room_size = fit(max(width for width in shown if width <= usual_limit))
+    return [min(room_size, fit(width)) for width in widths]
+
+
+def room_layout(room: RoomPlan, *, special_numbers: list[str] | None, skip_numbers: set[int]) -> RoomLayout:
+    """Number the seats of `room` and size its marks. Raises RoomPlanError / OSError for a bad file."""
+    seats = read_seat_coordinates(CSV_DIR / room.csv_file)
+    with Image.open(MAP_DIR / room.image_file) as image:
+        width, height = image.size
+
+    marks: list[SeatMark] = []
     number = room.first_seat
-    for index, (x, y) in enumerate(read_seat_coordinates(CSV_DIR / room.csv_file)):
+    for index, (x, y) in enumerate(seats):
         if special_numbers is not None:
             # Special numbering: the file's values in order, nothing once they run out
             text = special_numbers[index] if index < len(special_numbers) else ""
@@ -112,13 +229,92 @@ def _draw_room(
                 number += 1
             text = str(number)
 
-        _draw_seat(draw, x, y, text, shape, font)
+        marks.append(SeatMark(x, y, text))
 
         number += 1
         if number > room.last_seat:
             break
 
-    image.save(EXPORT_DIR / room.export_file)
+    radius = mark_radius(seats)  # from all the seats: the marks are the same size however many are numbered
+    sizes = font_sizes_for([mark.text for mark in marks], radius)
+    marks = [SeatMark(mark.x, mark.y, mark.text, size) for mark, size in zip(marks, sizes)]
+    return RoomLayout(room, width, height, radius, marks)
+
+
+# ---------------------------------------------------------------------------
+# Drawing: preview image (Pillow) and PDF page (ReportLab)
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=32)
+def _image_font(size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(FONT_PATH), size)
+
+
+def _text_baseline(center_y: float, font_size: float) -> float:
+    """Baseline that centres a number vertically on its mark (PDF coordinates, y going up)."""
+    ascent, descent = pdfmetrics.getAscentDescent(FONT_NAME, font_size)
+    return center_y - (ascent + descent) / 2
+
+
+def _draw_preview(layout: RoomLayout, shape: str) -> None:
+    """The plan with its seat marks as an image in export/, for the preview on the page."""
+    with Image.open(MAP_DIR / layout.room.image_file) as source:
+        image = source.convert("RGBA")
+
+    # Marks on a transparent layer, so their fill can be partly transparent
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    fill = (255, 255, 255, round(255 * MARK_FILL_OPACITY))
+    line_width = max(1, round(layout.radius / DEFAULT_MARK_RADIUS))
+    half = layout.radius * SQUARE_TO_CIRCLE
+
+    for mark in layout.marks:
+        x, y, r = mark.x, mark.y, layout.radius
+        if shape == "circle":
+            draw.ellipse([(x - r, y - r), (x + r, y + r)], fill=fill, outline=OUTLINE_COLOR, width=line_width)
+        elif shape == "square":
+            draw.rectangle([(x - half, y - half), (x + half, y + half)], fill=fill, outline=OUTLINE_COLOR,
+                           width=line_width)
+        if mark.text:
+            font = _image_font(max(1, round(mark.font_size)))
+            draw.text((x, y), mark.text, fill=TEXT_COLOR, anchor="mm", font=font)
+
+    # RGB: red stays red on grayscale plans, and the preview can be saved as JPEG
+    Image.alpha_composite(image, overlay).convert("RGB").save(EXPORT_DIR / layout.room.export_file)
+
+
+def _draw_pdf_page(pdf: Canvas, layout: RoomLayout, shape: str) -> None:
+    """
+    One PDF page, A4 wide: the plan image, then the marks and numbers as vectors.
+    Everything is drawn in pixels of the plan, scaled to the page width.
+    """
+    scale = PDF_PAGE_WIDTH / layout.width
+    pdf.setPageSize((PDF_PAGE_WIDTH, layout.height * scale))
+    pdf.scale(scale, scale)
+
+    # A JPEG plan is embedded as it is: not resampled nor re-compressed, only scaled on the page
+    pdf.drawImage(str(MAP_DIR / layout.room.image_file), 0, 0, layout.width, layout.height, mask="auto")
+
+    r = layout.radius
+    half = r * SQUARE_TO_CIRCLE
+    pdf.setLineWidth(max(1.0, r / DEFAULT_MARK_RADIUS))
+    pdf.setStrokeColor(black)
+
+    for mark in layout.marks:
+        x, y = mark.x, layout.height - mark.y  # PDF y goes up from the bottom
+
+        pdf.setFillColor(white, alpha=MARK_FILL_OPACITY)
+        if shape == "circle":
+            pdf.circle(x, y, r, stroke=1, fill=1)
+        elif shape == "square":
+            pdf.rect(x - half, y - half, 2 * half, 2 * half, stroke=1, fill=1)
+
+        if mark.text:
+            pdf.setFillColor(red, alpha=1)
+            pdf.setFont(FONT_NAME, mark.font_size)
+            pdf.drawCentredString(x, _text_baseline(y, mark.font_size), mark.text)
+
+    pdf.showPage()
 
 
 def generate_plans(
@@ -128,9 +324,11 @@ def generate_plans(
     skipping_option: str,
     special_file: str,
     shape: str,
+    pdf_file: str | None = None,
 ) -> None:
     """
-    Draw the seat numbers of every room and save each plan to export/.
+    Draw the seat numbers of every room: a preview image per room in export/ (RoomPlan.export_file),
+    and, with pdf_file, a single PDF in export/ with one page per room, in order.
 
     special_file is a file name in csv_special_numbers/, or "" for none. It holds the
     numbers to show (special numbering) or the numbers to skip (skip option).
@@ -142,7 +340,7 @@ def generate_plans(
         raise RoomPlanError("Special numbering needs a special numbering CSV file.")
 
     try:
-        font = ImageFont.truetype(str(FONT_PATH), FONT_SIZE)
+        _register_pdf_font()  # also gives the text widths used to size the numbers
 
         # Read the special file once for all rooms
         special_numbers = (
@@ -155,9 +353,23 @@ def generate_plans(
             else set()
         )
 
-        for room in rooms:
-            _draw_room(room, special_numbers=special_numbers, skip_numbers=skip_numbers, shape=shape, font=font)
+        layouts = [
+            room_layout(room, special_numbers=special_numbers, skip_numbers=skip_numbers) for room in rooms
+        ]
 
+        for layout in layouts:
+            _draw_preview(layout, shape)
+
+        if pdf_file:
+            pdf = Canvas(str(EXPORT_DIR / pdf_file))
+            pdf.setTitle("Seat maps")
+            for layout in layouts:
+                _draw_pdf_page(pdf, layout, shape)
+            pdf.save()
+
+    except TTFError as error:
+        logger.exception("Room plan font missing or unreadable")
+        raise RoomPlanError(f"Missing or unreadable font: {FONT_PATH.name}") from error
     except FileNotFoundError as error:
         logger.exception("Room plan file missing")
         raise RoomPlanError(f"Missing file: {Path(str(error.filename)).name}") from error
