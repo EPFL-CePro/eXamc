@@ -13,7 +13,7 @@
          data-current-tab="{{ curr_tab|default:'default' }}"
          data-map-url="{% url 'room_plan_file' 'map' '__file__' %}"
          data-info-url="{% url 'room_plan_info' '__file__' %}"
-         data-file-name="{{ file_name|default:'plan' }}">
+         data-manual-pdf-url="{% url 'room_plan_manual_pdf' %}">
 
         {% pill_header title="Room plan generator" icon="fas fa-chair" prefix="room-plan-generator" %}
             {% pill_tab "automatic" label="Automatic" icon="fas fa-map" %}
@@ -29,9 +29,6 @@
                 {% include "public/_rooms_plans/manual.html" with form=forms.manual %}
             {% endtab_pane %}
         {% endtab_content %}
-
-        {# Off-screen copy rendered by the script for the Manual download #}
-        <div id="export-layout" aria-hidden="true"></div>
 
         {% include "public/_rooms_plans/room_plan_template.html" %}
     </div>

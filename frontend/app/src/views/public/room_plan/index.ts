@@ -84,7 +84,6 @@ document.addEventListener("DOMContentLoaded", () => {
         const prefixInput = byId<HTMLInputElement>("prefix-input");
         const downloadButton = byId<HTMLButtonElement>("btn-download-plans");
         const undoButton = byId<HTMLButtonElement>("btn-undo-label");
-        const exportLayout = byId<HTMLElement>("export-layout");
 
         if (!manualRooms) {
             console.error("Room plan (manual tab): an element of the page is missing.", { manualRooms });
@@ -105,8 +104,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 prefixInput,
                 downloadButton,
                 undoButton,
-                exportLayout,
-            }, template, mapUrl, page.dataset.fileName || "plan", {
+                downloadError: page.querySelector<HTMLElement>("#manual-download-error"),
+            }, template, mapUrl, {
+                // The PDFs are made on the server, from the placed labels
+                pdfUrl: requireData(page, "manualPdfUrl"),
+                csrfToken: form.querySelector<HTMLInputElement>('input[name="csrfmiddlewaretoken"]')?.value ?? "",
                 infoUrl,
                 onRoomsChange: () => {
                     showSeatTotal(manualRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), manualRooms.list);

@@ -1,3 +1,7 @@
+# Helpers for rooms_plans_views.py: the form's settings in the page URL (?numbering_option=special&...).
+# The page script (url-state.ts) writes the settings that differ from their defaults to the URL;
+# these read them back when the page is opened, and give the script the defaults to compare with.
+
 import json
 from typing import Any
 

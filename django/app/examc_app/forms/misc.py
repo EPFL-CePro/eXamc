@@ -1,6 +1,7 @@
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from django import forms
 from django.conf import settings
@@ -53,6 +54,22 @@ def find_room_image(room: str) -> Path | None:
     )
 
 
+def rooms_from_query(query: QueryDict, key: str, choices: Iterable[tuple[str, str]]) -> list[str]:
+    """
+    The rooms in the URL (?rooms=CO_1,CM_1106: room names without extension, separated by commas;
+    repeating the parameter works too), as the values of the form's room choices ("CO_1.csv"), in
+    their order in the URL. Unknown rooms and repeats are left out.
+    """
+    by_name = {Path(value).stem.lower(): value for value, _ in choices}
+    rooms: list[str] = []
+    for value in query.getlist(key):
+        for room in value.split(","):
+            choice = by_name.get(room.strip().lower())
+            if choice and choice not in rooms:
+                rooms.append(choice)
+    return rooms
+
+
 def order_rooms(rooms: list[str], raw_order: str) -> list[str]:
     """
     Put `rooms` in the order of `raw_order` (a JSON list of the same values, as the plans are shown).
@@ -82,6 +99,32 @@ def room_select(**attrs: str | int) -> ExamcSelectMultiple:
         attrs={"data-room-select": "", **attrs},
         placeholder="Search a room...",
         empty_text="No room found",
+    )
+
+
+def shape_field() -> forms.ChoiceField:
+    """The shape drawn around each number (both tabs)."""
+    return forms.ChoiceField(
+        choices=[("circle", "Circle"), ("square", "Square")],
+        label="Shape to draw",
+        help_text="Choose the shape drawn around each number.",
+        widget=InlineRadioSelect,
+        initial="circle",
+    )
+
+
+def pdf_output_field() -> forms.ChoiceField:
+    """One PDF for all the rooms, or one per room (both tabs). Values match PDF_SINGLE / PDF_PER_ROOM."""
+    return forms.ChoiceField(
+        choices=[("single", "One PDF"), ("per_room", "One PDF per room")],
+        label="Download",
+        help_text="Choose how the seat maps are downloaded.",
+        widget=InlineRadioSelect(option_tooltips={
+            "single": "A single PDF with one page per room, in the order of the plans.",
+            "per_room": "A ZIP with a PDF for each room, numbered in the order of the plans "
+                        "(just the PDF when there is one room).",
+        }),
+        initial="single",
     )
 
 
@@ -171,26 +214,8 @@ class SeatingForm(forms.Form):
         widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
     )
 
-    shape_to_draw = forms.ChoiceField(
-        choices=[("circle", "Circle"), ("square", "Square")],
-        label="Shape to draw",
-        help_text="Choose the shape drawn around each number.",
-        widget=InlineRadioSelect,
-        initial="circle",
-    )
-
-    # Values match PDF_SINGLE / PDF_PER_ROOM in rooms_plans_views.py
-    pdf_output = forms.ChoiceField(
-        choices=[("single", "One PDF"), ("per_room", "One PDF per room")],
-        label="Download",
-        help_text="Choose how the seat maps are downloaded.",
-        widget=InlineRadioSelect(option_tooltips={
-            "single": "A single PDF with one page per room, in the order of the plans.",
-            "per_room": "A ZIP with a PDF for each room, numbered in the order of the plans "
-                        "(just the PDF when there is one room).",
-        }),
-        initial="single",
-    )
+    shape_to_draw = shape_field()
+    pdf_output = pdf_output_field()
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
@@ -221,6 +246,9 @@ class SeatingSpecialForm(forms.Form):
         initial="numbers",
     )
 
+    shape_to_draw = shape_field()
+    pdf_output = pdf_output_field()
+
 
 class PeopleSearchForm(forms.Form):
     file = forms.FileField(
@@ -228,18 +256,3 @@ class PeopleSearchForm(forms.Form):
         validators=[FileExtensionValidator(allowed_extensions=["xlsx"])],
         widget=FileInputWidget(accept=[".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
     )
-
-def rooms_from_query(query: QueryDict, key: str, choices: Iterable[tuple[str, str]]) -> list[str]:
-    """
-    The rooms in the URL (?rooms=CO_1,CM_1106: room names without extension, separated by commas;
-    repeating the parameter works too), as the values of the form's room choices ("CO_1.csv"), in
-    their order in the URL. Unknown rooms and repeats are left out.
-    """
-    by_name = {Path(value).stem.lower(): value for value, _ in choices}
-    rooms: list[str] = []
-    for value in query.getlist(key):
-        for room in value.split(","):
-            choice = by_name.get(room.strip().lower())
-            if choice and choice not in rooms:
-                rooms.append(choice)
-    return rooms

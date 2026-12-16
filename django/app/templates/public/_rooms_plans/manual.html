@@ -8,12 +8,14 @@
 
         <div class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-dark" id="btn-download-plans">
-                <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Download
+                <i class="fa-solid fa-file-pdf me-1" aria-hidden="true"></i>Download seat maps (PDF)
             </button>
             <button type="button" class="btn btn-outline-dark" id="btn-undo-label">
                 <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Undo
             </button>
         </div>
+        {# Filled in by the script if the download fails #}
+        <div id="manual-download-error" class="alert alert-danger py-2 mt-3 d-none" role="alert"></div>
     </form>
 
     {# Selected rooms: large clickable plans #}
