@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import secrets
+import zipfile
 from pathlib import Path
 from typing import Any
 
