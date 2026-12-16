@@ -12,17 +12,12 @@
          style="--form-base-width: 48rem;"
          data-current-tab="{{ curr_tab|default:'default' }}"
          data-map-url="{% url 'room_plan_file' 'map' '__file__' %}"
+         data-info-url="{% url 'room_plan_info' '__file__' %}"
          data-file-name="{{ file_name|default:'plan' }}">
 
         {% pill_header title="Room plan generator" icon="fas fa-chair" prefix="room-plan-generator" %}
             {% pill_tab "automatic" label="Automatic" icon="fas fa-map" %}
             {% pill_tab "manual" label="Manual" icon="fas fa-map-location" %}
-
-            {% alert "secondary" fit=True margin=False %}
-                <i class="fas fa-circle-info"></i>
-                This page is under development, please contact
-                <a class="alert-link" href="mailto:lucile.pinard@epfl.ch">lucile.pinard@epfl.ch</a> in case of issue.
-            {% endalert %}
         {% endpill_header %}
 
         {% tab_content prefix="room-plan-generator" %}

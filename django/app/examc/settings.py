@@ -366,7 +366,7 @@ LOGIN_REQUIRED_IGNORE_PATHS = [
     # Public facing pages
     r"^/csvgen/?.*",
     r"^/generate_room_plan/?.*",
-    r"^/rooms_plans/",
+    r"^/rooms_plans/?.*",
 ]
 
 # Email configuration

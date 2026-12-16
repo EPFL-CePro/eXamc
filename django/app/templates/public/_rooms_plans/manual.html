@@ -17,9 +17,18 @@
 
     {# Selected rooms: large clickable plans #}
     <div class="d-flex flex-column flex-grow-1" style="flex-basis: 30rem">
-        <h5 class="mb-1">Selected rooms</h5>
+        <div class="d-flex flex-wrap align-items-baseline column-gap-3 mb-1">
+            <h5 class="mb-0">Selected rooms</h5>
+            {# Seats of the rooms selected here (seat-total.ts) #}
+            <span class="text-body-secondary" data-total-seats aria-live="polite">
+                <i class="fa-solid fa-chair me-1" aria-hidden="true"></i>Seats available:
+                <strong class="text-body" data-total-seats-value>0</strong>
+                <span class="small" data-total-seats-note></span>
+            </span>
+        </div>
         <p class="text-body-secondary mb-0">
-            Select one or more rooms, then click on a plan to place seat numbers.
+            Select one or more rooms, then click on a plan to place seat numbers. Numbering follows the order
+            shown here: drag a plan by its handle, or use its arrows, to move it.
         </p>
 
         <hr>

@@ -9,12 +9,17 @@ from typing import Any
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.generic.edit import FormView
 
-from examc_app.forms.misc import SeatingForm, SeatingSpecialForm
+from examc_app.forms.misc import (
+    SeatingForm,
+    SeatingSpecialForm,
+    find_room_csv,
+    find_room_image,
+)
 from examc_app.utils.rooms_plans_functions import (
     RoomPlan,
     RoomPlanError,
@@ -29,6 +34,10 @@ CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 MAP_DIR = ROOMS_PLANS_ROOT / "map"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
+
+ROOM_FILLING_SPREAD = "spread"
+ROOM_FILLING_IN_ORDER = "fill"
+
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 
@@ -98,6 +107,37 @@ def calculate_seat_numbers(
 
     return firsts, lasts
 
+def fill_rooms_in_order(seat_counts: list[int], first_seat_number: int, last_seat_number: int) -> tuple[list[int], list[int]]:
+    """
+    Fill each room completely before the next one, in the given order.
+
+    Returns the first and last numbers of each room, like calculate_seat_numbers(). A room left
+    over once all the numbers are placed gets an empty range (last = first - 1).
+    Raises ValueError if the numbers don't fit in the rooms.
+    """
+    if last_seat_number < first_seat_number:
+        raise ValueError("The last seat number can't be smaller than the first seat number.")
+
+    needed = last_seat_number - first_seat_number + 1
+    available = sum(seat_counts)
+    if needed > available:
+        raise ValueError(
+            f"{needed} seat numbers don't fit in the {available} seats of the selected rooms. "
+            "Select more rooms or lower the last seat number."
+        )
+
+    firsts: list[int] = []
+    lasts: list[int] = []
+    current = first_seat_number
+    for count in seat_counts:
+        # Once the last number is placed, current = last + 1 and min() gives last: an empty range
+        room_last = min(current + count - 1, last_seat_number)
+        firsts.append(current)
+        lasts.append(room_last)
+        current = room_last + 1
+
+    return firsts, lasts
+
 
 def seat_ranges(
     seat_counts: list[int],
@@ -108,8 +148,15 @@ def seat_ranges(
     first_seat_number: int,
     last_seat_number: int | None,
     special_count: int | None,
+    room_filling: str = ROOM_FILLING_SPREAD,
 ) -> list[SeatRange]:
-    """First and last seat number for each room. Raises ValueError if impossible."""
+    """
+    First and last seat number for each room. Raises ValueError if impossible.
+
+    room_filling only matters when a range of numbers is shared out (not "fill all seats", not
+    special numbering): "spread" shares it across the rooms, "fill" fills the rooms one after the
+    other, in order, and leaves the remaining rooms with an empty range (last < first).
+    """
     special_numbering = skipping_option != "skip" and numbering_option == "special"
 
     if special_numbering:
@@ -121,9 +168,14 @@ def seat_ranges(
     split_firsts: list[int] = []
     split_lasts: list[int] = []
     if not fill_all_seats and not special_numbering:
-        split_firsts, split_lasts = calculate_seat_numbers(
-            seat_counts, first_seat_number, last_seat_number or sum(seat_counts)
-        )
+        if room_filling == ROOM_FILLING_IN_ORDER:
+            # No last number: every seat of every room
+            last = last_seat_number if last_seat_number is not None else first_seat_number + sum(seat_counts) - 1
+            split_firsts, split_lasts = fill_rooms_in_order(seat_counts, first_seat_number, last)
+        else:
+            split_firsts, split_lasts = calculate_seat_numbers(
+                seat_counts, first_seat_number, last_seat_number or sum(seat_counts)
+            )
 
     ranges: list[SeatRange] = []
     current = first_seat_number
@@ -161,7 +213,6 @@ def seat_ranges(
         ranges.append((first, last))
 
     return ranges
-
 
 def get_user_token(request: HttpRequest) -> str:
     token: str | None = request.session.get("user_token")
@@ -215,6 +266,7 @@ class GenerateRoomPlanView(FormView):
 
     def form_valid(self, form: SeatingForm) -> HttpResponse:
         data = form.cleaned_data
+        # Already in the order of the plans on the page (SeatingForm.clean)
         csv_files: list[str] = data["csv_file"]
         numbering_option: str = data["numbering_option"]
         skipping_option: str = data["skipping_option"]
@@ -264,6 +316,7 @@ class GenerateRoomPlanView(FormView):
                 first_seat_number=first_seat_number,
                 last_seat_number=data["last_seat_number"],
                 special_count=special_count,
+                room_filling=data["room_filling"],
             )
         except ValueError as error:
             return HttpResponse(str(error), status=400)
@@ -277,6 +330,8 @@ class GenerateRoomPlanView(FormView):
                 last_seat=last,
             )
             for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
+            # "Fill rooms in order": the rooms left over have no seats, so no seat map
+            if last >= first
         ]
 
         # Only remove this user's previous exports, not everyone's
@@ -302,7 +357,8 @@ class GenerateRoomPlanView(FormView):
                     archive.write(export_path, export_path.name)
             return FileResponse(zip_path.open("rb"), as_attachment=True, filename=zip_path.name)
 
-        # "preview" (and the default)
+        # "preview" (and the default). The bound form keeps room_order, so the plans
+        # come back in the same order.
         return render(
             self.request,
             self.template_name,
@@ -332,8 +388,26 @@ class GenerateRoomPlanView(FormView):
 
 
 # ---------------------------------------------------------------------------
-# Room plan images (open to anonymous users, see LOGIN_REQUIRED_IGNORE_PATHS)
+# Room plan images and metadata (open to anonymous users, see LOGIN_REQUIRED_IGNORE_PATHS)
 # ---------------------------------------------------------------------------
+
+
+def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
+    """
+    A room plan's metadata, looked up like the map images ("CO_1", "CO_1.csv" and "CO_1.jpg"
+    all give CO_1):
+
+        {"room": "CO_1", "csv_file": "CO_1.csv", "seats": 42}
+
+    seats is null when the room has no seat list (manual-only plan) or it can't be read.
+    """
+    name = Path(room).stem
+    csv_file = find_room_csv(name)
+    if csv_file is None and find_room_image(name) is None:
+        raise Http404
+
+    seats = count_csv_lines(CSV_DIR / csv_file) if csv_file else None
+    return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
 
 
 def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> FileResponse:
@@ -345,15 +419,7 @@ def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> File
     export: only readable by the session that generated it.
     """
     if folder == "map":
-        room = Path(filename).stem.lower()
-        path = next(
-            (
-                image
-                for image in MAP_DIR.iterdir()
-                if image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS and image.stem.lower() == room
-            ),
-            None,
-        )
+        path = find_room_image(filename)
         if path is None:
             raise Http404
         return FileResponse(path.open("rb"))
@@ -379,3 +445,4 @@ def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> File
         return FileResponse(path.open("rb"))
 
     raise Http404
+
