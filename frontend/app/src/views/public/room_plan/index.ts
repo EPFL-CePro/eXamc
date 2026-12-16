@@ -1,6 +1,8 @@
 import { initDefaultTab } from "./default-tab";
 import { initManualTab } from "./manual-tab";
+import { roomNames } from "./room-previews";
 import { showSeatTotal } from "./seat-total";
+import { syncFormWithUrl } from "./url-state";
 import type { SelectElement } from "@examc/components/select/index.ts";
 import { byId, requireData } from "@examc/helpers/dom.ts";
 import { manageTabs } from "@examc/helpers/tabs.ts";
@@ -46,6 +48,15 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!defaultRooms || !form) {
             console.error("Room plan (default tab): an element of the page is missing.", { defaultRooms, form });
         } else {
+            // Settings in the URL; the rooms as ?rooms=CO_1,CM_1106, in the order of the plans
+            const updateUrl = syncFormWithUrl(form, [
+                { field: "csv_file", name: "rooms", values: () => roomNames(defaultRooms.list) },
+            ]);
+            // Post to the page's URL as it is now, so the Manual tab's settings in it survive the reload
+            form.addEventListener("submit", () => {
+                form.action = window.location.href;
+            });
+
             initDefaultTab({
                 select: defaultRooms.select,
                 list: defaultRooms.list,
@@ -60,6 +71,8 @@ document.addEventListener("DOMContentLoaded", () => {
             }, template, mapUrl, infoUrl, () => {
                 // "Seats available" next to the tab's "Selected rooms"
                 showSeatTotal(defaultRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), defaultRooms.list);
+                // Also runs once the rooms are shown, after the page loads: not before, or they'd be lost
+                updateUrl();
             });
         }
     }
@@ -76,6 +89,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!manualRooms) {
             console.error("Room plan (manual tab): an element of the page is missing.", { manualRooms });
         } else {
+            // Field names carry the form's prefix ("special-")
+            const updateUrl = syncFormWithUrl(form, [
+                { field: "special-img_file", name: "special-rooms", values: () => roomNames(manualRooms.list) },
+            ]);
+
             initManualTab({
                 select: manualRooms.select,
                 list: manualRooms.list,
@@ -90,7 +108,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 exportLayout,
             }, template, mapUrl, page.dataset.fileName || "plan", {
                 infoUrl,
-                onRoomsChange: () => showSeatTotal(manualRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), manualRooms.list),
+                onRoomsChange: () => {
+                    showSeatTotal(manualRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), manualRooms.list);
+                    updateUrl();
+                },
             });
         }
     }

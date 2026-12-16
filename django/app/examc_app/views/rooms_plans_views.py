@@ -1,7 +1,9 @@
 import csv
+import json
 import logging
 import math
 import secrets
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -16,14 +18,21 @@ from django.views.generic.edit import FormView
 from examc_app.forms.misc import (
     SeatingForm,
     SeatingSpecialForm,
+    csv_choices,
     find_room_csv,
     find_room_image,
+    image_choices,
+    rooms_from_query,
 )
 from examc_app.utils.rooms_plans_functions import (
     RoomPlan,
     RoomPlanError,
     count_seats,
     generate_plans,
+)
+from examc_app.utils.url_settings import (
+    initial_from_query,
+    url_defaults,
 )
 from examc_app.utils.view_context_helpers import ViewContext
 
@@ -33,6 +42,8 @@ ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
+
+PDF_PER_ROOM = "per_room"
 
 ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
@@ -226,6 +237,18 @@ class GenerateRoomPlanView(FormView):
     template_name = "public/rooms_plans.html"
     form_class = SeatingForm
 
+    def get_initial(self) -> dict[str, Any]:
+        """Settings from the URL (?rooms=CO_1,CM_1106&numbering_option=special...) when the page opens."""
+        initial = super().get_initial()
+        if self.request.method == "GET":
+            initial.update(initial_from_query(SeatingForm, self.request.GET))
+            # The rooms' order in the URL is the plans' order
+            rooms = rooms_from_query(self.request.GET, "rooms", csv_choices())
+            if rooms:
+                initial["csv_file"] = rooms
+                initial["room_order"] = json.dumps(rooms)
+        return initial
+
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         base_context = super().get_context_data(**kwargs)
         view_context = ViewContext(
@@ -233,15 +256,28 @@ class GenerateRoomPlanView(FormView):
             curr_tab="automatic"
         )
 
+        # The prefix keeps the special form's names and ids apart from the default form's.
+        # Its settings come from the URL, also after a POST (the script posts to the page's URL).
+        manual_initial = initial_from_query(SeatingSpecialForm, self.request.GET, prefix="special")
+        manual_rooms = rooms_from_query(self.request.GET, "special-rooms", image_choices())
+        if manual_rooms:
+            manual_initial["img_file"] = manual_rooms
+        manual_form = SeatingSpecialForm(prefix="special", initial=manual_initial)
+
         # non generic context variables
         view_context.update(
             forms={
                 "default": base_context["form"],
-                "manual": SeatingSpecialForm(prefix="special")
-            }
+                "manual": manual_form,
+            },
+            # What url-state.ts leaves out of the URL
+            url_defaults={
+                "default": url_defaults(base_context["form"]),
+                "manual": url_defaults(manual_form),
+            },
+            manual_prefix=self.request.GET.get("special-prefix", ""),
         )
 
-        # The prefix keeps the special form's names and ids apart from the default form's
         return view_context.as_dict()
 
     def form_valid(self, form: SeatingForm) -> HttpResponse:
@@ -320,31 +356,38 @@ class GenerateRoomPlanView(FormView):
         # Only remove this user's previous exports, not everyone's
         remove_files(EXPORT_DIR, f"*_{token}_export.*")
 
-        # Download: one PDF, one page per room in the order of the plans
+        # Download: one PDF with a page per room, or a PDF per room (in a ZIP when there are several)
         download = self.request.POST.get("action") == "download"
-        pdf_name = f"seat_map_{token}_export.pdf" if download else None
+        per_room = download and data["pdf_output"] == PDF_PER_ROOM
+        pdf_name = f"seat_map_{token}_export.pdf" if download and not per_room else None
 
         try:
-            generate_plans(
+            pdf_paths = generate_plans(
                 rooms,
                 numbering_option=numbering_option,
                 skipping_option=skipping_option,
                 special_file=special_name,
                 shape=shape_to_draw,
                 pdf_file=pdf_name,
+                pdf_per_room=per_room,
             )
         except RoomPlanError as error:
             return HttpResponse(f"Error during plan generation: {error}", status=500)
 
         export_paths = [EXPORT_DIR / room.export_file for room in rooms]
 
-        if pdf_name:
-            return FileResponse(
-                (EXPORT_DIR / pdf_name).open("rb"),
-                as_attachment=True,
-                filename="seat_maps.pdf",
-                content_type="application/pdf",
-            )
+        if download:
+            if len(pdf_paths) == 1:
+                name = "seat_maps.pdf" if pdf_name else f"{Path(rooms[0].image_file).stem}.pdf"
+                return FileResponse(pdf_paths[0].open("rb"), as_attachment=True, filename=name,
+                                    content_type="application/pdf")
+
+            # One PDF per room: numbered so the files list in the order of the plans
+            zip_path = EXPORT_DIR / f"seat_map_{token}_export.zip"
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                for index, (room, pdf_path) in enumerate(zip(rooms, pdf_paths), start=1):
+                    archive.write(pdf_path, f"{index:02d}_{Path(room.image_file).stem}.pdf")
+            return FileResponse(zip_path.open("rb"), as_attachment=True, filename="seat_maps.zip")
 
         # "preview" (and the default). The bound form keeps room_order, so the plans
         # come back in the same order.

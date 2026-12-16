@@ -317,6 +317,16 @@ def _draw_pdf_page(pdf: Canvas, layout: RoomLayout, shape: str) -> None:
     pdf.showPage()
 
 
+def _write_pdf(path: Path, layouts: Sequence[RoomLayout], shape: str, *, title: str) -> Path:
+    """A PDF with one page per layout, in order."""
+    pdf = Canvas(str(path))
+    pdf.setTitle(title)
+    for layout in layouts:
+        _draw_pdf_page(pdf, layout, shape)
+    pdf.save()
+    return path
+
+
 def generate_plans(
     rooms: Sequence[RoomPlan],
     *,
@@ -325,10 +335,13 @@ def generate_plans(
     special_file: str,
     shape: str,
     pdf_file: str | None = None,
-) -> None:
+    pdf_per_room: bool = False,
+) -> list[Path]:
     """
-    Draw the seat numbers of every room: a preview image per room in export/ (RoomPlan.export_file),
-    and, with pdf_file, a single PDF in export/ with one page per room, in order.
+    Draw the seat numbers of every room: a preview image per room in export/ (RoomPlan.export_file).
+
+    PDFs, in export/: with pdf_file, a single PDF with one page per room, in order; with pdf_per_room,
+    one PDF per room, named like its preview with .pdf. Returns the PDFs written, in the order of `rooms`.
 
     special_file is a file name in csv_special_numbers/, or "" for none. It holds the
     numbers to show (special numbering) or the numbers to skip (skip option).
@@ -360,12 +373,14 @@ def generate_plans(
         for layout in layouts:
             _draw_preview(layout, shape)
 
+        pdf_paths: list[Path] = []
         if pdf_file:
-            pdf = Canvas(str(EXPORT_DIR / pdf_file))
-            pdf.setTitle("Seat maps")
+            pdf_paths.append(_write_pdf(EXPORT_DIR / pdf_file, layouts, shape, title="Seat maps"))
+        if pdf_per_room:
             for layout in layouts:
-                _draw_pdf_page(pdf, layout, shape)
-            pdf.save()
+                path = EXPORT_DIR / Path(layout.room.export_file).with_suffix(".pdf").name
+                pdf_paths.append(_write_pdf(path, [layout], shape, title=Path(layout.room.image_file).stem))
+        return pdf_paths
 
     except TTFError as error:
         logger.exception("Room plan font missing or unreadable")

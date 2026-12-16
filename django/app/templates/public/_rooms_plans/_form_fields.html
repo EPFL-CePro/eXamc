@@ -42,7 +42,9 @@
             {% endif %}
 
             {% if show_prefix_input and field.name == 'numbering_option' %}
+                {# Named so it goes in the URL with the other settings (url-state.ts), e.g. ?special-prefix=A- #}
                 <input type="text" id="prefix-input" class="form-control mt-2 d-none"
+                       name="{{ form.prefix }}-prefix" value="{{ manual_prefix|default:'' }}"
                        placeholder="Prefix, e.g. MyPrefix-" aria-label="Label prefix">
             {% endif %}
 
