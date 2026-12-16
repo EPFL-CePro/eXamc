@@ -18,6 +18,13 @@ export interface ManualTabElements {
     exportLayout: HTMLElement;
 }
 
+export interface ManualTabOptions {
+    /** URL of a plan's metadata (seat count), "__file__" replaced by the room's name. */
+    infoUrl?: string | undefined;
+    /** Called when the rooms change (added, removed, moved, seat count arrived), e.g. to update the total. */
+    onRoomsChange?: (() => void) | undefined;
+}
+
 function toNumberingMode(value: string | undefined): NumberingMode {
     return value === "letters" || value === "prefix" ? value : "numbers";
 }
@@ -35,7 +42,13 @@ function numberToLetters(index: number): string {
 }
 
 /** Manual tab: room previews + click on a plan to place seat labels, then download the plans. */
-export function initManualTab(el: ManualTabElements, template: HTMLTemplateElement, mapUrl: string, fileName: string): void {
+export function initManualTab(
+    el: ManualTabElements,
+    template: HTMLTemplateElement,
+    mapUrl: string,
+    fileName: string,
+    { infoUrl, onRoomsChange }: ManualTabOptions = {},
+): void {
     const { list, prefixInput, downloadButton, undoButton, exportLayout } = el;
 
     // Nothing is sent to the server from this tab: pressing Enter in the prefix field must not reload the page
@@ -61,7 +74,7 @@ export function initManualTab(el: ManualTabElements, template: HTMLTemplateEleme
     };
 
     /**
-     * Number every label: rooms in selection order, and inside a room in the order
+     * Number every label: rooms in the order the plans are shown, and inside a room in the order
      * the labels were placed. Numbering continues from one room to the next.
      */
     const relabelAll = (): void => {
@@ -101,6 +114,7 @@ export function initManualTab(el: ManualTabElements, template: HTMLTemplateEleme
     };
 
     initRoomPreviews(el.select, list, template, mapUrl, {
+        infoUrl,
         onCreate: (block, frame, img) => {
             frames.set(block, frame);
             img.addEventListener("click", (event) => placeLabel(frame, img, event));
@@ -112,7 +126,9 @@ export function initManualTab(el: ManualTabElements, template: HTMLTemplateEleme
             for (const block of frames.keys()) {
                 if (!block.isConnected) frames.delete(block);
             }
+            // Also renumbers after a plan was moved
             relabelAll();
+            onRoomsChange?.();
         },
     });
 

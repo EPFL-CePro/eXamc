@@ -3,12 +3,17 @@
     <div class="alert alert-danger py-2" role="alert">{{ error }}</div>
 {% endfor %}
 
+{# Hidden fields (e.g. room_order, filled in by the script): no block, no label #}
+{% for field in form.hidden_fields %}
+    {{ field }}
+{% endfor %}
+
 {# One block per field, id="div-<field name>" so the script can show/hide it #}
-{% for field in form %}
+{% for field in form.visible_fields %}
     {% with kind=field.widget_type %}
         <div class="mb-4{% if field.name == 'special_file' and not form.initial.special_file %} d-none{% endif %}"
              id="div-{{ field.html_name }}"
-             {% if kind == 'radioselect' %}role="radiogroup" aria-labelledby="{{ field.auto_id }}_label"{% endif %}>
+             {% if kind == 'radioselect' %}role="radiogroup" aria-labelledby="{{ field.auto_id }}_label"{% if field.help_text %} aria-describedby="{{ field.auto_id }}_helptext"{% endif %}{% endif %}>
 
             {# Label: radio groups get a group title, checkboxes get theirs next to the box #}
             {% if kind == 'radioselect' %}
@@ -19,10 +24,12 @@
 
             {# Input #}
             {% if kind == 'radioselect' %}
+                {# An option's tooltip (ChoiceMixin) shows on hover, and when its radio has the focus #}
                 {% for radio in field %}
-                    <div class="form-check form-check-inline">
+                    <div class="form-check form-check-inline"{% if radio.data.tooltip %}
+                         data-bs-toggle="tooltip" data-bs-title="{{ radio.data.tooltip }}"{% endif %}>
                         {{ radio.tag }}
-                        <label class="form-check-label" for="{{ radio.id_for_label }}">{{ radio.choice_label }}</label>
+                        <label class="form-check-label" for="{{ radio.id_for_label }}">{{ radio.choice_label }}{% if radio.data.tooltip %}<span class="visually-hidden">: {{ radio.data.tooltip }}</span>{% endif %}</label>
                     </div>
                 {% endfor %}
             {% elif kind == 'checkbox' %}

@@ -1,4 +1,4 @@
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import Any, ClassVar
 
 from django import forms
@@ -15,21 +15,35 @@ class SummernoteForm(forms.Form):
 
 
 class ChoiceMixin:
+    """
+    Radios or checkboxes with Bootstrap's markup (forms/choice_multiple.html, forms/choice_options.html).
+
+    option_tooltips: a Bootstrap tooltip on some options, by value, shown on hover and when the option
+    has the focus, e.g. InlineRadioSelect(option_tooltips={"spread": "Shared out across the rooms."}).
+    The text goes in the option's "tooltip" key (widget.tooltip in choice_options.html, radio.data.tooltip
+    in a template looping over the radios). The page's script must create the tooltips (bootstrap.Tooltip).
+    """
+
     template_name = "forms/choice_multiple.html"
     option_template_name = "forms/choice_options.html"
 
     # Used to control whether the choices are displayed inline or not
     inline = False
 
-    def __init__(self, attrs=None, choices=(), inline=None):
+    def __init__(self, attrs=None, choices=(), inline=None, option_tooltips: Mapping[Any, str] | None = None):
         if inline is not None:
             self.inline = inline
+        # By value as submitted (a string), so choices with int values work too
+        self.option_tooltips = {str(value): text for value, text in (option_tooltips or {}).items()}
         attrs = {"class": "form-check-input", **(attrs or {})}
         super().__init__(attrs, choices)
 
-    def create_option(self, *args, **kwargs):
-        option = super().create_option(*args, **kwargs)
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
         option["inline"] = self.inline
+        tooltip = self.option_tooltips.get(str(value))
+        if tooltip:
+            option["tooltip"] = tooltip
         return option
 
 class RadioSelect(ChoiceMixin, forms.RadioSelect):
