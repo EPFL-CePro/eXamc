@@ -18,6 +18,12 @@
         {% pill_header title="Room plan generator" icon="fas fa-chair" prefix="room-plan-generator" %}
             {% pill_tab "automatic" label="Automatic" icon="fas fa-map" %}
             {% pill_tab "manual" label="Manual" icon="fas fa-map-location" %}
+
+            {# Back to the default settings on both tabs (the view also forgets the uploaded CSV file) #}
+            <a href="{% url 'generate_room_plan' %}?reset" class="btn btn-outline-secondary btn-sm ms-auto align-self-center"
+               id="btn-reset-all">
+                <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Reset all
+            </a>
         {% endpill_header %}
 
         {% tab_content prefix="room-plan-generator" %}

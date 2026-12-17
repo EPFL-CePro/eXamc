@@ -1,6 +1,7 @@
 import csv
 import logging
 import math
+import re
 import statistics
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
-from reportlab.lib.colors import black, red, white
+from reportlab.lib.colors import Blacker, Color, HexColor, Whiter, black, cssParse, getAllNamedColors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFError, TTFont
@@ -40,12 +41,27 @@ MAX_MARK_RADIUS = 60
 DEFAULT_MARK_RADIUS = 11       # reference size (line width), and the smallest fallback below
 FALLBACK_RADIUS_RATIO = 1 / 120  # fewer than 2 seats (no spacing to measure): radius = this x image width
 SQUARE_TO_CIRCLE = 9 / 11      # half side of a square mark, for a circle mark of radius 1
-MARK_FILL_OPACITY = 0.7        # white fill: the seat drawn on the plan shows through a little
+MARK_FILL_OPACITY = 0.7        # light fill: the seat drawn on the plan shows through a little
+DARK_MARK_FILL_OPACITY = 0.9   # dark fill (behind a light color): less see-through, so it stays dark
 TEXT_WIDTH_FIT = 0.8           # the longest number takes at most this share of the mark's width
 TEXT_HEIGHT_FIT = 1.1          # font size at most this x the radius
 TEXT_OUTLIER_WIDTH = 1.5       # labels wider than this x the median get a smaller font of their own
 OUTLINE_COLOR = "black"
-TEXT_COLOR = "red"
+
+# ---- Colors -----------------------------------------------------------------
+RGB = tuple[int, int, int]
+TEXT_COLOR: RGB = (255, 0, 0)       # numbers without a color of their own
+FILL_COLOR: RGB = (255, 255, 255)
+# A colored number gets a background of its own hue: the color mixed with black (dark shade) or
+# white (light tint), whichever reads better. Shares of the color kept, most tinted first: the
+# first share at which a shade is readable enough is used.
+BACKGROUND_SHARES = (0.25, 0.15, 0.05, 0.0)
+LIGHT_TINT_FACTOR = 0.4             # light tints keep less of the color (0.25 -> 10%): a pale tint
+MIN_CONTRAST = 4.5                  # WCAG 2.1 contrast ratio for normal text
+
+# Special file: an "id" column (the text written on the seat) and an optional "color" column
+SPECIAL_ID_COLUMN = "id"
+SPECIAL_COLOR_COLUMN = "color"
 
 # Accepted headers of a seat file (any case); a file can also have no header
 SEAT_HEADERS = (["x", "y"], ["x", "y", "label"])
@@ -72,6 +88,16 @@ class SeatMark:
     y: int
     text: str
     font_size: float = 0
+    text_color: RGB = TEXT_COLOR
+    fill_color: RGB = FILL_COLOR
+
+
+@dataclass(frozen=True)
+class SpecialEntry:
+    """One row of the special file: the id written on a seat, and its color (None: the default red)."""
+
+    id: str
+    color: RGB | None = None
 
 
 @dataclass(frozen=True)
@@ -162,18 +188,116 @@ def count_seats(path: Path) -> int | None:
         return None
 
 
-def read_first_column(path: Path) -> list[str]:
-    return [row[0] for row in _read_rows(path)]
+def parse_color(value: str) -> RGB:
+    """
+    A color as written in the special file: a name ("orange"), hex ("#f80", "#ff8800"), or
+    rgb() / hsl() ("rgb(255, 136, 0)"), any case. Raises ValueError if it isn't one.
+
+    Uses ReportLab's parsers one by one rather than toColor(), which also tries Python literals and,
+    depending on the configuration, an evaluator: not for text from an uploaded file.
+    """
+    text = value.strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{3}", text):
+        text = "#" + "".join(digit * 2 for digit in text[1:])  # HexColor only reads 6 digits
+
+    if re.fullmatch(r"#[0-9a-f]{6}", text):
+        color = HexColor(text)
+    elif re.match(r"(rgb|hsl)a?\(", text):
+        color = cssParse(text)  # ValueError for a wrong number of values; alpha is ignored below
+    else:
+        color = getAllNamedColors().get(text)
+    if color is None:
+        raise ValueError(f"unknown color: {value}")
+    return _to_rgb(color)
 
 
-def read_skip_numbers(path: Path) -> set[int]:
-    numbers: set[int] = set()
-    for row_no, value in enumerate(read_first_column(path), start=1):
+def read_special_file(path: Path) -> list[SpecialEntry]:
+    """
+    The rows of a special file, in order. With a header, its "id" column holds the ids and its
+    optional "color" column their colors (columns in any order, any case); without one, the ids are
+    the first column and the colors the second. An empty color means the default.
+    Raises RoomPlanError for a missing id or an unknown color, OSError if the file can't be opened.
+    """
+    rows = _read_rows(path)
+    id_column, color_column, first_row_no = 0, 1, 1
+
+    if rows:
+        header = [name.lower() for name in rows[0]]
+        if SPECIAL_ID_COLUMN in header:
+            id_column = header.index(SPECIAL_ID_COLUMN)
+            color_column = header.index(SPECIAL_COLOR_COLUMN) if SPECIAL_COLOR_COLUMN in header else -1
+            rows, first_row_no = rows[1:], 2
+
+    entries: list[SpecialEntry] = []
+    for row_no, row in enumerate(rows, start=first_row_no):
+        seat_id = row[id_column] if id_column < len(row) else ""
+        if not seat_id:
+            raise RoomPlanError(f"{path.name}, row {row_no}: missing id")
+
+        color_text = row[color_column] if 0 <= color_column < len(row) else ""
         try:
-            numbers.add(int(value))
+            color = parse_color(color_text) if color_text else None
         except ValueError as error:
-            raise RoomPlanError(f"{path.name}, row {row_no}: \"{value}\" is not a seat number to skip") from error
-    return numbers
+            raise RoomPlanError(f"{path.name}, row {row_no}: unknown color \"{color_text}\" "
+                                f"(use a name, #hex or rgb())") from error
+        entries.append(SpecialEntry(seat_id, color))
+    return entries
+
+
+# ---------------------------------------------------------------------------
+# Colors: a background that keeps a colored number readable
+# ---------------------------------------------------------------------------
+
+def _to_rgb(color: Color) -> RGB:
+    red, green, blue = color.rgb()
+    return round(red * 255), round(green * 255), round(blue * 255)
+
+
+def _pdf_color(color: RGB) -> Color:
+    return Color(color[0] / 255, color[1] / 255, color[2] / 255)
+
+
+def relative_luminance(color: RGB) -> float:
+    """WCAG 2.1 relative luminance, from 0 (black) to 1 (white)."""
+    def linear(channel: int) -> float:
+        value = channel / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (linear(channel) for channel in color)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast_ratio(first: RGB, second: RGB) -> float:
+    """WCAG 2.1 contrast ratio between two colors, from 1 (same) to 21 (black on white)."""
+    lighter, darker = sorted((relative_luminance(first), relative_luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def background_for(text_color: RGB) -> RGB:
+    """
+    A background for a number written in `text_color`: the color mixed with black or white (ReportLab's
+    Blacker / Whiter), as tinted as it can be while readable, on whichever side reads better: yellow gets
+    a dark shade, navy a light tint. If even black and white aren't enough, the better of the two.
+    """
+    text = _pdf_color(text_color)
+    for share in BACKGROUND_SHARES:
+        shades = [_to_rgb(Blacker(text, share)), _to_rgb(Whiter(text, share * LIGHT_TINT_FACTOR))]
+        readable = [shade for shade in shades if contrast_ratio(text_color, shade) >= MIN_CONTRAST]
+        if readable:
+            return max(readable, key=lambda shade: contrast_ratio(text_color, shade))
+    return max([(0, 0, 0), (255, 255, 255)], key=lambda shade: contrast_ratio(text_color, shade))
+
+
+def mark_colors(color: RGB | None) -> tuple[RGB, RGB]:
+    """(text, background) of a mark: the defaults without a color, else the color and its background."""
+    if color is None:
+        return TEXT_COLOR, FILL_COLOR
+    return color, background_for(color)
+
+
+def fill_opacity(fill_color: RGB) -> float:
+    """A dark background is less see-through, or the plan behind it would wash it out."""
+    return DARK_MARK_FILL_OPACITY if relative_luminance(fill_color) < 0.2 else MARK_FILL_OPACITY
 
 
 # ---------------------------------------------------------------------------
@@ -225,28 +349,34 @@ def font_sizes_for(texts: Sequence[str], radius: float) -> list[float]:
     return [min(room_size, fit(width)) for width in widths]
 
 
-def room_layout(room: RoomPlan, *, special_numbers: list[str] | None, skip_numbers: set[int]) -> RoomLayout:
-    """Number the seats of `room` and size its marks. Raises RoomPlanError / OSError for a bad file."""
+def room_layout(room: RoomPlan, *, special_entries: list[SpecialEntry] | None) -> RoomLayout:
+    """
+    Number the seats of `room` and size its marks. Raises RoomPlanError / OSError for a bad file.
+
+    With special_entries, the room's seats get the entries first_seat to last_seat (1-based) of the
+    special file, in their colors; otherwise the numbers first_seat to last_seat.
+    """
     seats = read_seat_coordinates(CSV_DIR / room.csv_file)
     with Image.open(MAP_DIR / room.image_file) as image:
         width, height = image.size
 
     marks: list[SeatMark] = []
     number = room.first_seat
-    for index, (x, y) in enumerate(seats):
-        if special_numbers is not None:
-            # Special numbering: the file's values in order, nothing once they run out
-            text = special_numbers[index] if index < len(special_numbers) else ""
-        else:
-            while number in skip_numbers:
-                number += 1
-            text = str(number)
-
-        marks.append(SeatMark(x, y, text))
-
-        number += 1
+    for x, y in seats:
         if number > room.last_seat:
             break
+
+        if special_entries is not None:
+            # Special numbering: `number` is the entry's position in the file (1-based)
+            if number > len(special_entries):
+                break
+            entry = special_entries[number - 1]
+            text_color, fill_color = mark_colors(entry.color)
+            marks.append(SeatMark(x, y, entry.id, text_color=text_color, fill_color=fill_color))
+        else:
+            marks.append(SeatMark(x, y, str(number)))
+
+        number += 1
 
     # From all the seats: the marks are the same size however many are numbered
     radius = mark_radius(seats, width)
@@ -257,7 +387,10 @@ def _sized_layout(image_file: str, export_file: str, width: int, height: int, ra
                   marks: list[SeatMark]) -> RoomLayout:
     """The layout with a font size for each mark's text."""
     sizes = font_sizes_for([mark.text for mark in marks], radius)
-    marks = [SeatMark(mark.x, mark.y, mark.text, size) for mark, size in zip(marks, sizes)]
+    marks = [
+        SeatMark(mark.x, mark.y, mark.text, size, mark.text_color, mark.fill_color)
+        for mark, size in zip(marks, sizes)
+    ]
     return RoomLayout(image_file, export_file, width, height, radius, marks)
 
 
@@ -294,12 +427,12 @@ def _draw_preview(layout: RoomLayout, shape: str) -> None:
     # Marks on a transparent layer, so their fill can be partly transparent
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    fill = (255, 255, 255, round(255 * MARK_FILL_OPACITY))
     line_width = max(1, round(layout.radius / DEFAULT_MARK_RADIUS))
     half = layout.radius * SQUARE_TO_CIRCLE
 
     for mark in layout.marks:
         x, y, r = mark.x, mark.y, layout.radius
+        fill = (*mark.fill_color, round(255 * fill_opacity(mark.fill_color)))
         if shape == "circle":
             draw.ellipse([(x - r, y - r), (x + r, y + r)], fill=fill, outline=OUTLINE_COLOR, width=line_width)
         elif shape == "square":
@@ -307,7 +440,7 @@ def _draw_preview(layout: RoomLayout, shape: str) -> None:
                            width=line_width)
         if mark.text:
             font = _image_font(max(1, round(mark.font_size)))
-            draw.text((x, y), mark.text, fill=TEXT_COLOR, anchor="mm", font=font)
+            draw.text((x, y), mark.text, fill=mark.text_color, anchor="mm", font=font)
 
     # RGB: red stays red on grayscale plans, and the preview can be saved as JPEG
     Image.alpha_composite(image, overlay).convert("RGB").save(EXPORT_DIR / layout.export_file)
@@ -333,14 +466,14 @@ def _draw_pdf_page(pdf: Canvas, layout: RoomLayout, shape: str) -> None:
     for mark in layout.marks:
         x, y = mark.x, layout.height - mark.y  # PDF y goes up from the bottom
 
-        pdf.setFillColor(white, alpha=MARK_FILL_OPACITY)
+        pdf.setFillColor(_pdf_color(mark.fill_color), alpha=fill_opacity(mark.fill_color))
         if shape == "circle":
             pdf.circle(x, y, r, stroke=1, fill=1)
         elif shape == "square":
             pdf.rect(x - half, y - half, 2 * half, 2 * half, stroke=1, fill=1)
 
         if mark.text:
-            pdf.setFillColor(red, alpha=1)
+            pdf.setFillColor(_pdf_color(mark.text_color), alpha=1)
             pdf.setFont(FONT_NAME, mark.font_size)
             pdf.drawCentredString(x, _text_baseline(y, mark.font_size), mark.text)
 
@@ -394,7 +527,6 @@ def generate_plans(
     rooms: Sequence[RoomPlan],
     *,
     numbering_option: str,
-    skipping_option: str,
     special_file: str,
     shape: str,
     pdf_file: str | None = None,
@@ -404,29 +536,23 @@ def generate_plans(
     Automatic tab: number the seats of every room and draw them, as a preview image per room in
     export/ (RoomPlan.export_file), and as PDFs (see _write_pdfs). Returns the PDFs written.
 
-    special_file is a file name in csv_special_numbers/, or "" for none. It holds the
-    numbers to show (special numbering) or the numbers to skip (skip option).
+    special_file is a file name in csv_special_numbers/, or "" for none (see read_special_file()).
+    With special numbering, its ids (and colors) are written on the seats: each room's first_seat
+    and last_seat are then positions in the file.
     Raises RoomPlanError with a message for the user.
     """
     special_path = SPECIAL_DIR / special_file if special_file else None
+    special_numbering = numbering_option == "special"
 
-    if numbering_option == "special" and special_path is None:
+    if special_numbering and special_path is None:
         raise RoomPlanError("Special numbering needs a special numbering CSV file.")
 
     with _plan_errors():
         # Read the special file once for all rooms
-        special_numbers = (
-            read_first_column(special_path) if numbering_option == "special" and special_path else None
-        )
-        # Skipped numbers only apply to normal numbering
-        skip_numbers = (
-            read_skip_numbers(special_path)
-            if skipping_option == "skip" and special_path and special_numbers is None
-            else set()
-        )
+        special_entries = read_special_file(special_path) if special_numbering and special_path else None
 
         layouts = [
-            room_layout(room, special_numbers=special_numbers, skip_numbers=skip_numbers) for room in rooms
+            room_layout(room, special_entries=special_entries) for room in rooms
         ]
         for layout in layouts:
             _draw_preview(layout, shape)

@@ -12,7 +12,7 @@ from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.http.response import HttpResponseBase
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView
@@ -27,12 +27,15 @@ from examc_app.forms.misc import (
     rooms_from_query,
 )
 from examc_app.utils.rooms_plans_functions import (
+    SPECIAL_COLOR_COLUMN,
+    SPECIAL_ID_COLUMN,
     ManualRoom,
     RoomPlan,
     RoomPlanError,
     count_seats,
     generate_manual_plans,
     generate_plans,
+    read_special_file,
 )
 from examc_app.utils.url_settings import (
     initial_from_query,
@@ -59,6 +62,15 @@ MAX_LABEL_LENGTH = 30
 ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
 
+# The sample special file offered for download (special_file_sample)
+SPECIAL_SAMPLE_ROWS = [
+    ("100001", ""),
+    ("100002", "red"),
+    ("100003", "#1e90ff"),
+    ("100004", "rgb(0, 128, 0)"),
+    ("100005", "yellow"),
+]
+
 
 SeatRange = tuple[int, int]
 
@@ -66,16 +78,6 @@ SeatRange = tuple[int, int]
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def count_csv_lines(file_path: Path) -> int | None:
-    """Number of non-empty rows in a CSV file, or None if it can't be read."""
-    try:
-        with file_path.open(newline="") as file:
-            return sum(1 for row in csv.reader(file) if any(row))
-    except (OSError, csv.Error, UnicodeDecodeError):
-        logger.exception("Error reading CSV file %s", file_path)
-        return None
-
 
 def calculate_seat_numbers(
     seat_counts: list[int],
@@ -85,29 +87,37 @@ def calculate_seat_numbers(
     """
     Split [first_seat_number, last_seat_number] across rooms in proportion to their size.
     Returns (first numbers, last numbers), one per room. Raises ValueError if impossible.
+
+    Each room gets its share rounded down, then the numbers left over go one by one to the rooms
+    with the largest remainders, so the shares always add up exactly. A room whose share rounds to
+    nothing gets an empty range (last = first - 1), like with fill_rooms_in_order(). More numbers
+    than seats: every room is full, and the numbers past the last seat aren't placed.
     """
     total_seats = sum(seat_counts)
     if total_seats == 0:
         raise ValueError("The selected rooms have no seats")
+    if last_seat_number < first_seat_number:
+        raise ValueError("The last seat number can't be smaller than the first seat number.")
 
-    ratio = min((last_seat_number - first_seat_number + 1) / total_seats, 1)
+    numbers = min(last_seat_number - first_seat_number + 1, total_seats)
+    shares = [count * numbers / total_seats for count in seat_counts]
+    sizes = [math.floor(share) for share in shares]
+
+    # floor(share) + 1 never exceeds the room's seats: a share equal to them has no remainder
+    by_remainder = sorted(range(len(shares)), key=lambda index: shares[index] - sizes[index], reverse=True)
+    for index in by_remainder[: numbers - sum(sizes)]:
+        sizes[index] += 1
 
     firsts: list[int] = []
     lasts: list[int] = []
     next_first = first_seat_number
-
-    for index, count in enumerate(seat_counts):
-        last = math.ceil(count * ratio) + next_first - 1
-        if index == len(seat_counts) - 1:
-            last = min(last, last_seat_number)
-        if last < next_first:
-            raise ValueError("Negative number of seats selected")
-
+    for size in sizes:
         firsts.append(next_first)
-        lasts.append(last)
-        next_first = last + 1
+        lasts.append(next_first + size - 1)
+        next_first += size
 
     return firsts, lasts
+
 
 def fill_rooms_in_order(seat_counts: list[int], first_seat_number: int, last_seat_number: int) -> tuple[list[int], list[int]]:
     """
@@ -145,8 +155,6 @@ def seat_ranges(
     seat_counts: list[int],
     *,
     numbering_option: str,
-    skipping_option: str,
-    fill_all_seats: bool,
     first_seat_number: int,
     last_seat_number: int | None,
     special_count: int | None,
@@ -155,66 +163,33 @@ def seat_ranges(
     """
     First and last seat number for each room. Raises ValueError if impossible.
 
-    room_filling only matters when a range of numbers is shared out (not "fill all seats", not
-    special numbering): "spread" shares it across the rooms, "fill" fills the rooms one after the
-    other, in order, and leaves the remaining rooms with an empty range (last < first).
-    """
-    special_numbering = skipping_option != "skip" and numbering_option == "special"
+    room_filling decides how the numbers are shared between the rooms: "spread" across them, or
+    "fill" them one after the other, in order, leaving the remaining rooms with an empty range
+    (last < first). No last number numbers every seat from the first number.
 
-    if special_numbering:
+    Special numbering places every id of the special file (special_count of them): the ranges are
+    then positions in the file (1 to special_count). First and last seat number don't apply.
+    """
+    share = fill_rooms_in_order if room_filling == ROOM_FILLING_IN_ORDER else calculate_seat_numbers
+
+    if numbering_option == "special":
         if special_count is None:
             raise ValueError("Special numbering needs a special numbering CSV file. Upload one and try again.")
-        if not fill_all_seats and last_seat_number is None:
-            raise ValueError('Enter a last seat number, or tick "Fill all seats" to use every number in the special file.')
-
-    split_firsts: list[int] = []
-    split_lasts: list[int] = []
-    if not fill_all_seats and not special_numbering:
-        if room_filling == ROOM_FILLING_IN_ORDER:
-            # No last number: every seat of every room
-            last = last_seat_number if last_seat_number is not None else first_seat_number + sum(seat_counts) - 1
-            split_firsts, split_lasts = fill_rooms_in_order(seat_counts, first_seat_number, last)
-        else:
-            split_firsts, split_lasts = calculate_seat_numbers(
-                seat_counts, first_seat_number, last_seat_number or sum(seat_counts)
+        if special_count == 0:
+            raise ValueError("The special numbering file has no ids.")
+        available = sum(seat_counts)
+        if special_count > available:
+            raise ValueError(
+                f"{special_count} ids don't fit in the {available} seats of the selected rooms. Select more rooms."
             )
+        firsts, lasts = share(seat_counts, 1, special_count)
+    else:
+        # Every seat of every room: both ways of sharing then fill each room completely
+        if last_seat_number is None:
+            last_seat_number = first_seat_number + sum(seat_counts) - 1
+        firsts, lasts = share(seat_counts, first_seat_number, last_seat_number)
 
-    ranges: list[SeatRange] = []
-    current = first_seat_number
-    previous_last = 0
-
-    for index, count in enumerate(seat_counts):
-        first: int
-        last: int
-
-        if skipping_option == "skip" and fill_all_seats:
-            # Same numbering as the original code, including the +1000 on the first room
-            if index == 0:
-                first = first_seat_number
-                last = first + count + 1000 - 1
-            else:
-                first = previous_last + 1
-                last = previous_last + count - 1
-        elif special_numbering:
-            # Checked above: special_count is set, and last_seat_number is set unless filling all seats
-            assert special_count is not None
-            first = 1
-            if fill_all_seats or last_seat_number is None:
-                last = first + special_count - 1
-            else:
-                last = last_seat_number
-        elif fill_all_seats:
-            first = current
-            last = current + count - 1
-        else:
-            first, last = split_firsts[index], split_lasts[index]
-
-        current = previous_last = last
-        current += 1
-
-        ranges.append((first, last))
-
-    return ranges
+    return list(zip(firsts, lasts))
 
 
 def get_user_token(request: HttpRequest) -> str:
@@ -324,6 +299,19 @@ class GenerateRoomPlanView(FormView):
     template_name = "public/rooms_plans.html"
     form_class = SeatingForm
 
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        """
+        "Reset all" (?reset): forget this user's uploaded special file, which is otherwise reused when
+        no new one is chosen, then reopen the page without any settings in its URL.
+        """
+        if "reset" in request.GET:
+            token: str | None = request.session.get("user_token")
+            if token:
+                remove_files(SPECIAL_DIR, f"{token}_*")
+            request.session.pop("special_file_path", None)
+            return redirect(request.path)
+        return super().get(request, *args, **kwargs)
+
     def get_initial(self) -> dict[str, Any]:
         """Settings from the URL (?rooms=CO_1,CM_1106&numbering_option=special...) when the page opens."""
         initial = super().get_initial()
@@ -374,8 +362,6 @@ class GenerateRoomPlanView(FormView):
         # Already in the order of the plans on the page (SeatingForm.clean)
         csv_files: list[str] = data["csv_file"]
         numbering_option: str = data["numbering_option"]
-        skipping_option: str = data["skipping_option"]
-        fill_all_seats: bool = data["fill_all_seats"]
         shape_to_draw = data["shape_to_draw"]
 
         # Empty "first seat number" means start at 1
@@ -402,14 +388,20 @@ class GenerateRoomPlanView(FormView):
 
         # Special numbering file (new upload, or the one kept from a previous request)
         special_path = self._special_file_path(data["special_file"], token)
-        special_count = count_csv_lines(Path(special_path)) if special_path else None
 
-        # Special numbering reads its numbers from the file, whatever the skip option.
-        # (Skipping without a file just skips nothing.)
-        if numbering_option == "special" and special_path is None:
+        special_numbering = numbering_option == "special"
+        if special_numbering and special_path is None:
             return HttpResponse(
                 "Special numbering needs a special numbering CSV file. Upload one and try again.", status=400
             )
+
+        # Its ids are shared out between the rooms (seat_ranges), so they're counted here
+        special_count: int | None = None
+        if special_numbering and special_path:
+            try:
+                special_count = len(read_special_file(Path(special_path)))
+            except (RoomPlanError, OSError) as error:
+                return HttpResponse(f"Error reading the special numbering file: {error}", status=400)
 
         # generate_plans builds the path itself from csv_special_numbers/ + this name,
         # and treats an empty string as "no file"
@@ -419,8 +411,6 @@ class GenerateRoomPlanView(FormView):
             ranges = seat_ranges(
                 seat_counts,
                 numbering_option=numbering_option,
-                skipping_option=skipping_option,
-                fill_all_seats=fill_all_seats,
                 first_seat_number=first_seat_number,
                 last_seat_number=data["last_seat_number"],
                 special_count=special_count,
@@ -438,7 +428,7 @@ class GenerateRoomPlanView(FormView):
                 last_seat=last,
             )
             for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
-            # "Fill rooms in order": the rooms left over have no seats, so no seat map
+            # Rooms left without numbers (fewer numbers than rooms, or "Fill rooms in order") get no seat map
             if last >= first
         ]
 
@@ -454,7 +444,6 @@ class GenerateRoomPlanView(FormView):
             pdf_paths = generate_plans(
                 rooms,
                 numbering_option=numbering_option,
-                skipping_option=skipping_option,
                 special_file=special_name,
                 shape=shape_to_draw,
                 pdf_file=pdf_name,
@@ -524,6 +513,18 @@ def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
 
     seats = count_seats(CSV_DIR / csv_file) if csv_file else None
     return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
+
+
+def special_file_sample(request: HttpRequest) -> HttpResponse:
+    """A sample special numbering file to download: an id column and an optional color column."""
+    response = HttpResponse(
+        content_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="special_numbering_sample.csv"'},
+    )
+    writer = csv.writer(response)  # quotes "rgb(0, 128, 0)", whose commas would split it otherwise
+    writer.writerow([SPECIAL_ID_COLUMN, SPECIAL_COLOR_COLUMN])
+    writer.writerows(SPECIAL_SAMPLE_ROWS)
+    return response
 
 
 @require_POST
