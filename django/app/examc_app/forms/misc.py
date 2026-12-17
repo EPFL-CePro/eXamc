@@ -18,7 +18,7 @@ ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 MAP_DIR = ROOMS_PLANS_ROOT / "map"
 
-IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
 
 
 # Choices are callables so new room files show up without restarting the server.
