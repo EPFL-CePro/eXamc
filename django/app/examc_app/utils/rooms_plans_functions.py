@@ -110,6 +110,15 @@ class ManualRoom:
 
 
 @dataclass(frozen=True)
+class ManualRoom:
+    """One room of the Manual tab: labels placed by hand on its plan, in % of the image."""
+
+    image_file: str   # in map/
+    export_file: str  # base name of its files in export/ (its PDF is this name with .pdf)
+    labels: list[tuple[float, float, str]]  # (x %, y %, text)
+
+
+@dataclass(frozen=True)
 class RoomLayout:
     """What to draw on one plan: the same for the preview image and the PDF page."""
 

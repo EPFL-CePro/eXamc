@@ -192,6 +192,7 @@ def seat_ranges(
     return list(zip(firsts, lasts))
 
 
+
 def get_user_token(request: HttpRequest) -> str:
     token: str | None = request.session.get("user_token")
     if token is None:
