@@ -34,6 +34,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     manageTabs();
 
+    // "Reset all" reloads the page: ask first if labels were placed on the Manual tab, they'd be lost
+    page.querySelector<HTMLAnchorElement>("#btn-reset-all")?.addEventListener("click", (event) => {
+        const labels = page.querySelectorAll(".print-label").length;
+        if (labels > 0 && !window.confirm(`Reset all settings? The ${labels} label${labels === 1 ? "" : "s"} placed on the Manual tab will be removed.`)) {
+            event.preventDefault();
+        }
+    });
+
     // Help texts of the form fields (data-bs-title): Bootstrap only shows tooltips that were created
     page.querySelectorAll<HTMLElement>('[data-bs-toggle="tooltip"]').forEach((element) => {
         Tooltip.getOrCreateInstance(element);
@@ -61,13 +69,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 select: defaultRooms.select,
                 list: defaultRooms.list,
                 form,
-                skippingInputs: Array.from(form.querySelectorAll<HTMLInputElement>('input[name="skipping_option"]')),
                 numberingInputs: Array.from(form.querySelectorAll<HTMLInputElement>('input[name="numbering_option"]')),
-                fillAllSeats: form.querySelector<HTMLInputElement>('input[name="fill_all_seats"]'),
                 specialFileRow: byId<HTMLElement>("div-special_file"),
-                lastSeatNumberRow: byId<HTMLElement>("div-last_seat_number"),
-                roomFillingRow: byId<HTMLElement>("div-room_filling"),
                 roomOrderInput: form.querySelector<HTMLInputElement>('input[name="room_order"]'),
+                seatNumberInputs: Array.from(form.querySelectorAll<HTMLInputElement>(
+                    'input[name="first_seat_number"], input[name="last_seat_number"]',
+                )),
+                seatNumberRow: form.querySelector<HTMLElement>("#div-seat_numbers"),
             }, template, mapUrl, infoUrl, () => {
                 // "Seats available" next to the tab's "Selected rooms"
                 showSeatTotal(defaultRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), defaultRooms.list);

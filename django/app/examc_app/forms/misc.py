@@ -106,8 +106,7 @@ def shape_field() -> forms.ChoiceField:
     """The shape drawn around each number (both tabs)."""
     return forms.ChoiceField(
         choices=[("circle", "Circle"), ("square", "Square")],
-        label="Shape to draw",
-        help_text="Choose the shape drawn around each number.",
+        label="Shape",
         widget=InlineRadioSelect,
         initial="circle",
     )
@@ -117,27 +116,22 @@ def pdf_output_field() -> forms.ChoiceField:
     """One PDF for all the rooms, or one per room (both tabs). Values match PDF_SINGLE / PDF_PER_ROOM."""
     return forms.ChoiceField(
         choices=[("single", "One PDF"), ("per_room", "One PDF per room")],
-        label="Download",
-        help_text="Choose how the seat maps are downloaded.",
+        label="Download as",
         widget=InlineRadioSelect(option_tooltips={
-            "single": "A single PDF with one page per room, in the order of the plans.",
-            "per_room": "A ZIP with a PDF for each room, numbered in the order of the plans "
-                        "(just the PDF when there is one room).",
+            "single": "All the rooms in one PDF, a page each.",
+            "per_room": "A ZIP with a PDF for each room.",
         }),
         initial="single",
     )
 
 
-ROOM_HELP = (
-    "Select one or more rooms. Seats are numbered in the order the plans are shown: "
-    "drag a plan, or use its arrows, to move it."
-)
+ROOM_HELP = "Seats are numbered in plan order. Drag the plans on the right to change it."
 
 
 class SeatingForm(forms.Form):
     csv_file = forms.MultipleChoiceField(
         choices=csv_choices,
-        label="Room",
+        label="Rooms",
         help_text=ROOM_HELP,
         widget=room_select(),
     )
@@ -150,75 +144,59 @@ class SeatingForm(forms.Form):
     )
 
     numbering_option = forms.ChoiceField(
-        choices=[("continuous", "Continuous"), ("special", "Special")],
-        label="Numbering option",
-        help_text="Select how seats are numbered.",
+        choices=[("continuous", "Continuous"), ("special", "From a file")],
+        label="Numbering",
         widget=InlineRadioSelect(option_tooltips={
-            "continuous": "Seats are numbered one after the other, from the first seat number.",
-            "special": "For student needs: the numbers are the ones in the special .csv file. Upload it, "
-                       "fill in the first and last number, then download.",
+            "continuous": "1, 2, 3... from the first seat number.",
+            "special": "The ids of your CSV file, e.g. for students with special needs.",
         }),
         initial="continuous",
     )
 
-    skipping_option = forms.ChoiceField(
-        choices=[("noskip", "No skip"), ("skip", "Skip")],
-        label="Skip option",
-        help_text="Choose whether to skip seats.",
-        widget=InlineRadioSelect(option_tooltips={
-            "noskip": "Every seat gets a number.",
-            "skip": "The seats whose numbers are in the uploaded .csv file are left empty.",
-        }),
-        initial="noskip",
-    )
-
-    fill_all_seats = forms.BooleanField(
+    # Right under the numbering: it's the file of "From a file" (shown only with that option)
+    special_file = forms.FileField(
+        label="CSV file",
         required=False,
-        label="Fill all seats",
-        help_text="Fill all seats of the plans from the first number to the end of the plan.",
-        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        help_text="Columns: id, and optionally color (a name, #hex or rgb()).",
+        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
     )
 
     # Values match ROOM_FILLING_SPREAD / ROOM_FILLING_IN_ORDER of seat_ranges()
     room_filling = forms.ChoiceField(
-        choices=[("spread", "Spread across rooms"), ("fill", "Fill rooms in order")],
+        choices=[("fill", "Fill rooms in order"), ("spread", "Fill rooms evenly")],
         label="Room filling",
-        help_text="Choose how the seat numbers are shared between the selected rooms.",
-        widget=InlineRadioSelect(option_tooltips={
-            "spread": "The seat numbers are shared out across all the selected rooms.",
-            "fill": "Each room is filled completely before the next one, in the order of the plans. "
-                    "Rooms left over get no seat map.",
-        }),
-        initial="spread",
+        widget=InlineRadioSelect(
+            option_tooltips={
+                "spread": "Each room gets the same share of its seats filled. E.g. 120 students, rooms of 100 and 50: 80 + 40.",
+                "fill": "Each room is full before the next one starts. E.g. 120 students, rooms of 100 and 50: 100 + 20.",
+            }
+        ),
+        initial="fill",
     )
 
+    # Shown side by side on one "Seats" row (_form_fields.html), each with its help text under it.
+    # The page shows what an empty field means in gray: 1, and the last seat of the rooms.
     first_seat_number = forms.IntegerField(
-        label="First seat number",
-        help_text="Enter the starting seat number. Empty means 1.",
+        label="First seat",
+        help_text="Empty: starts at 1.",
         required=False,
-        initial=1,
-        widget=forms.NumberInput(attrs={"class": "form-control"}),
+        widget=forms.NumberInput(attrs={"class": "form-control", "placeholder": "1", "aria-label": "First seat"}),
     )
 
     last_seat_number = forms.IntegerField(
-        label="Last seat number",
-        help_text="Enter the last seat number.",
+        label="Last seat",
+        help_text="Empty: all available seats.",
         required=False,
-        widget=forms.NumberInput(attrs={"class": "form-control"}),
-    )
-
-    special_file = forms.FileField(
-        label="Special file",
-        required=False,
-        help_text="A CSV file with all the numbers you want to skip or add.",
-        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
+        widget=forms.NumberInput(attrs={"class": "form-control", "aria-label": "Last seat"}),
     )
 
     shape_to_draw = shape_field()
     pdf_output = pdf_output_field()
 
     def clean(self) -> dict[str, Any]:
-        cleaned = super().clean()
+        super().clean()
+        # The stubs type clean()'s result as possibly None; cleaned_data is always the dict it returns
+        cleaned = self.cleaned_data
         rooms: list[str] | None = cleaned.get("csv_file")
         if rooms:
             # From here on csv_file is in the order of the plans on the page
@@ -229,19 +207,18 @@ class SeatingForm(forms.Form):
 class SeatingSpecialForm(forms.Form):
     img_file = forms.MultipleChoiceField(
         choices=image_choices,
-        label="Room",
+        label="Rooms",
         help_text=ROOM_HELP,
         widget=room_select(),
     )
 
     numbering_option = forms.ChoiceField(
         choices=[("numbers", "Numbers"), ("letters", "Letters"), ("prefix", "Prefix")],
-        label="Numbering option",
-        help_text="Select how seats are numbered.",
+        label="Numbering",
         widget=InlineRadioSelect(option_tooltips={
-            "numbers": "1, 2, 3, ...",
-            "letters": "A, B, ..., Z, then AA, AB, ...",
-            "prefix": "Your text before each number, e.g. MyPrefix-13.",
+            "numbers": "1, 2, 3...",
+            "letters": "A, B... Z, then AA, AB...",
+            "prefix": "Your text before each number, e.g. A-13.",
         }),
         initial="numbers",
     )

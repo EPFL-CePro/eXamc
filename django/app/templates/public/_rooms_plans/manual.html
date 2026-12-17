@@ -2,7 +2,7 @@
 <div class="d-flex flex-wrap gap-5" data-room-plan-tab="manual">
     <form id="manual-form" method="post" enctype="multipart/form-data" novalidate
           data-url-defaults="{{ url_defaults.manual }}"
-          class="flex-grow-1" style="max-width: var(--form-base-width)">
+          class="flex-grow-1" style="max-width: 40rem">
         {% csrf_token %}
         {% include "public/_rooms_plans/_form_fields.html" with show_prefix_input=True %}
 
