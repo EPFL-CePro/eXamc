@@ -1,23 +1,32 @@
 {# Default tab: the form is posted to the server, which returns the generated seat maps #}
 <div class="d-flex flex-wrap gap-5" data-room-plan-tab="default">
     <form id="default-form" method="post" enctype="multipart/form-data" novalidate
-          action="/generate_room_plan/"
-          class="flex-grow-1" style="max-width: var(--form-base-width)">
+          action="/generate_room_plan/" data-url-defaults="{{ url_defaults.default }}"
+          class="flex-grow-1" style="max-width: 40rem">
         {% csrf_token %}
         {% include "public/_rooms_plans/_form_fields.html" %}
 
         <div class="d-flex flex-wrap gap-2">
             <button type="submit" class="btn btn-dark" name="action" value="download">
-                <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Download seat map
+                <i class="fa-solid fa-file-pdf me-1" aria-hidden="true"></i>Download seat maps (PDF)
             </button>
         </div>
     </form>
 
     {# Selected rooms: small previews #}
     <div class="d-flex flex-column flex-grow-1" style="flex-basis: 15rem">
-        <h5 class="mb-1">Selected rooms</h5>
+        <div class="d-flex flex-wrap align-items-baseline column-gap-3 mb-1">
+            <h5 class="mb-0">Selected rooms</h5>
+            {# Seats of the rooms selected here (seat-total.ts) #}
+            <span class="text-body-secondary" data-total-seats aria-live="polite">
+                <i class="fa-solid fa-chair me-1" aria-hidden="true"></i>Seats available:
+                <strong class="text-body" data-total-seats-value>0</strong>
+                <span class="small" data-total-seats-note></span>
+            </span>
+        </div>
         <p class="text-body-secondary mb-0">
-            Select one or more rooms to preview their plans.
+            Select one or more rooms to preview their plans. Seats are numbered in the order shown here:
+            drag a plan by its handle, or use its arrows, to move it.
         </p>
 
         <hr>

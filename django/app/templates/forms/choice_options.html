@@ -1,8 +1,11 @@
 <!-- Bootstrap compatible multiple choice template -->
-<div class="form-check{% if widget.inline %} form-check-inline{% endif %}">
+{# widget.tooltip: the option's tooltip, from ChoiceMixin(option_tooltips=...) (shown on hover, and when the input has the focus). #}
+{# The page's script must create the tooltips (bootstrap.Tooltip), Bootstrap doesn't do it by itself. #}
+<div class="form-check{% if widget.inline %} form-check-inline{% endif %}"{% if widget.tooltip %}
+     data-bs-toggle="tooltip" data-bs-title="{{ widget.tooltip }}"{% endif %}>
     <input type="{{ widget.type }}" name="{{ widget.name }}" {% if widget.value != None %}value="{{ widget.value|stringformat:'s' }}"{% endif %}{% for name, value in widget.attrs.items %}
         {% if value is not False %}{{ name }}{% if value is not True %}="{{ value|stringformat:'s' }}"{% endif %}{% endif %}{% endfor %}
     >
     <label class="form-check-label"{% if widget.attrs.id %}
-           for="{{ widget.attrs.id }}"{% endif %}>{{ widget.label }}</label>
+           for="{{ widget.attrs.id }}"{% endif %}>{{ widget.label }}{% if widget.tooltip %}<span class="visually-hidden">: {{ widget.tooltip }}</span>{% endif %}</label>
 </div>

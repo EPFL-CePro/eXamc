@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import math
 import secrets
@@ -9,16 +10,36 @@ from typing import Any
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
-from django.shortcuts import render
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http.response import HttpResponseBase
+from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView
 
-from examc_app.forms.misc import SeatingForm, SeatingSpecialForm
+from examc_app.forms.misc import (
+    SeatingForm,
+    SeatingSpecialForm,
+    csv_choices,
+    find_room_csv,
+    find_room_image,
+    image_choices,
+    rooms_from_query,
+)
 from examc_app.utils.rooms_plans_functions import (
+    SPECIAL_COLOR_COLUMN,
+    SPECIAL_ID_COLUMN,
+    ManualRoom,
     RoomPlan,
     RoomPlanError,
+    count_seats,
+    generate_manual_plans,
     generate_plans,
+    read_special_file,
+)
+from examc_app.utils.url_settings import (
+    initial_from_query,
+    url_defaults,
 )
 from examc_app.utils.view_context_helpers import ViewContext
 
@@ -26,11 +47,30 @@ logger = logging.getLogger(__name__)
 
 ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
-MAP_DIR = ROOMS_PLANS_ROOT / "map"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
 SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 
-IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+# Values of the forms' pdf_output
+PDF_SINGLE = "single"
+PDF_PER_ROOM = "per_room"
+
+# Limits of a Manual tab request
+MAX_MANUAL_ROOMS = 200
+MAX_LABELS_PER_ROOM = 2000
+MAX_LABEL_LENGTH = 30
+
+ROOM_FILLING_SPREAD = "spread"
+ROOM_FILLING_IN_ORDER = "fill"
+
+# The sample special file offered for download (special_file_sample)
+SPECIAL_SAMPLE_ROWS = [
+    ("100001", ""),
+    ("100002", "red"),
+    ("100003", "#1e90ff"),
+    ("100004", "rgb(0, 128, 0)"),
+    ("100005", "yellow"),
+]
+
 
 SeatRange = tuple[int, int]
 
@@ -38,33 +78,6 @@ SeatRange = tuple[int, int]
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def csv_to_image_map(csv_dir: Path, image_dir: Path) -> dict[str, str]:
-    """Map each room CSV file name to the plan image with the same name (case-insensitive)."""
-    images = {
-        path.stem.lower(): path.name
-        for path in image_dir.iterdir()
-        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
-    }
-    return {
-        path.name: images[path.stem.lower()]
-        for path in csv_dir.glob("*.csv")
-        if path.stem.lower() in images
-    }
-
-
-CSV_TO_JPG_MAP = csv_to_image_map(CSV_DIR, MAP_DIR)
-
-
-def count_csv_lines(file_path: Path) -> int | None:
-    """Number of non-empty rows in a CSV file, or None if it can't be read."""
-    try:
-        with file_path.open(newline="") as file:
-            return sum(1 for row in csv.reader(file) if any(row))
-    except (OSError, csv.Error, UnicodeDecodeError):
-        logger.exception("Error reading CSV file %s", file_path)
-        return None
-
 
 def calculate_seat_numbers(
     seat_counts: list[int],
@@ -74,27 +87,66 @@ def calculate_seat_numbers(
     """
     Split [first_seat_number, last_seat_number] across rooms in proportion to their size.
     Returns (first numbers, last numbers), one per room. Raises ValueError if impossible.
+
+    Each room gets its share rounded down, then the numbers left over go one by one to the rooms
+    with the largest remainders, so the shares always add up exactly. A room whose share rounds to
+    nothing gets an empty range (last = first - 1), like with fill_rooms_in_order(). More numbers
+    than seats: every room is full, and the numbers past the last seat aren't placed.
     """
     total_seats = sum(seat_counts)
     if total_seats == 0:
         raise ValueError("The selected rooms have no seats")
+    if last_seat_number < first_seat_number:
+        raise ValueError("The last seat number can't be smaller than the first seat number.")
 
-    ratio = min((last_seat_number - first_seat_number + 1) / total_seats, 1)
+    numbers = min(last_seat_number - first_seat_number + 1, total_seats)
+    shares = [count * numbers / total_seats for count in seat_counts]
+    sizes = [math.floor(share) for share in shares]
+
+    # floor(share) + 1 never exceeds the room's seats: a share equal to them has no remainder
+    by_remainder = sorted(range(len(shares)), key=lambda index: shares[index] - sizes[index], reverse=True)
+    for index in by_remainder[: numbers - sum(sizes)]:
+        sizes[index] += 1
 
     firsts: list[int] = []
     lasts: list[int] = []
     next_first = first_seat_number
-
-    for index, count in enumerate(seat_counts):
-        last = math.ceil(count * ratio) + next_first - 1
-        if index == len(seat_counts) - 1:
-            last = min(last, last_seat_number)
-        if last < next_first:
-            raise ValueError("Negative number of seats selected")
-
+    for size in sizes:
         firsts.append(next_first)
-        lasts.append(last)
-        next_first = last + 1
+        lasts.append(next_first + size - 1)
+        next_first += size
+
+    return firsts, lasts
+
+
+def fill_rooms_in_order(seat_counts: list[int], first_seat_number: int, last_seat_number: int) -> tuple[list[int], list[int]]:
+    """
+    Fill each room completely before the next one, in the given order.
+
+    Returns the first and last numbers of each room, like calculate_seat_numbers(). A room left
+    over once all the numbers are placed gets an empty range (last = first - 1).
+    Raises ValueError if the numbers don't fit in the rooms.
+    """
+    if last_seat_number < first_seat_number:
+        raise ValueError("The last seat number can't be smaller than the first seat number.")
+
+    needed = last_seat_number - first_seat_number + 1
+    available = sum(seat_counts)
+    if needed > available:
+        raise ValueError(
+            f"{needed} seat numbers don't fit in the {available} seats of the selected rooms. "
+            "Select more rooms or lower the last seat number."
+        )
+
+    firsts: list[int] = []
+    lasts: list[int] = []
+    current = first_seat_number
+    for count in seat_counts:
+        # Once the last number is placed, current = last + 1 and min() gives last: an empty range
+        room_last = min(current + count - 1, last_seat_number)
+        firsts.append(current)
+        lasts.append(room_last)
+        current = room_last + 1
 
     return firsts, lasts
 
@@ -103,64 +155,42 @@ def seat_ranges(
     seat_counts: list[int],
     *,
     numbering_option: str,
-    skipping_option: str,
-    fill_all_seats: bool,
     first_seat_number: int,
     last_seat_number: int | None,
     special_count: int | None,
+    room_filling: str = ROOM_FILLING_SPREAD,
 ) -> list[SeatRange]:
-    """First and last seat number for each room. Raises ValueError if impossible."""
-    special_numbering = skipping_option != "skip" and numbering_option == "special"
+    """
+    First and last seat number for each room. Raises ValueError if impossible.
 
-    if special_numbering:
+    room_filling decides how the numbers are shared between the rooms: "spread" across them, or
+    "fill" them one after the other, in order, leaving the remaining rooms with an empty range
+    (last < first). No last number numbers every seat from the first number.
+
+    Special numbering places every id of the special file (special_count of them): the ranges are
+    then positions in the file (1 to special_count). First and last seat number don't apply.
+    """
+    share = fill_rooms_in_order if room_filling == ROOM_FILLING_IN_ORDER else calculate_seat_numbers
+
+    if numbering_option == "special":
         if special_count is None:
             raise ValueError("Special numbering needs a special numbering CSV file. Upload one and try again.")
-        if not fill_all_seats and last_seat_number is None:
-            raise ValueError('Enter a last seat number, or tick "Fill all seats" to use every number in the special file.')
+        if special_count == 0:
+            raise ValueError("The special numbering file has no ids.")
+        available = sum(seat_counts)
+        if special_count > available:
+            raise ValueError(
+                f"{special_count} ids don't fit in the {available} seats of the selected rooms. Select more rooms."
+            )
+        firsts, lasts = share(seat_counts, 1, special_count)
+    else:
+        # Every seat of every room: both ways of sharing then fill each room completely
+        if last_seat_number is None:
+            last_seat_number = first_seat_number + sum(seat_counts) - 1
+        firsts, lasts = share(seat_counts, first_seat_number, last_seat_number)
 
-    split_firsts: list[int] = []
-    split_lasts: list[int] = []
-    if not fill_all_seats and not special_numbering:
-        split_firsts, split_lasts = calculate_seat_numbers(
-            seat_counts, first_seat_number, last_seat_number or sum(seat_counts)
-        )
+    return list(zip(firsts, lasts))
 
-    ranges: list[SeatRange] = []
-    current = first_seat_number
-    previous_last = 0
-
-    for index, count in enumerate(seat_counts):
-        first: int
-        last: int
-
-        if skipping_option == "skip" and fill_all_seats:
-            # Same numbering as the original code, including the +1000 on the first room
-            if index == 0:
-                first = first_seat_number
-                last = first + count + 1000 - 1
-            else:
-                first = previous_last + 1
-                last = previous_last + count - 1
-        elif special_numbering:
-            # Checked above: special_count is set, and last_seat_number is set unless filling all seats
-            assert special_count is not None
-            first = 1
-            if fill_all_seats or last_seat_number is None:
-                last = first + special_count - 1
-            else:
-                last = last_seat_number
-        elif fill_all_seats:
-            first = current
-            last = current + count - 1
-        else:
-            first, last = split_firsts[index], split_lasts[index]
-
-        current = previous_last = last
-        current += 1
-
-        ranges.append((first, last))
-
-    return ranges
 
 
 def get_user_token(request: HttpRequest) -> str:
@@ -181,19 +211,119 @@ def export_file_name(image_file: str, token: str) -> str:
     return f"{Path(image_file).stem}_{token}_export.jpg"
 
 
+def pdf_download(pdf_paths: list[Path], room_names: list[str], *, per_room: bool, zip_path: Path) -> FileResponse:
+    """
+    The PDFs as a download: the single PDF, the room's PDF when there is one room, or a ZIP with
+    one PDF per room, numbered so the files list in the order of the plans.
+    """
+    if len(pdf_paths) == 1:
+        name = f"{room_names[0]}.pdf" if per_room else "seat_maps.pdf"
+        return FileResponse(pdf_paths[0].open("rb"), as_attachment=True, filename=name,
+                            content_type="application/pdf")
+
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        for index, (name, pdf_path) in enumerate(zip(room_names, pdf_paths), start=1):
+            archive.write(pdf_path, f"{index:02d}_{name}.pdf")
+    return FileResponse(zip_path.open("rb"), as_attachment=True, filename="seat_maps.zip")
+
+
+def parse_manual_request(payload: Any, token: str) -> tuple[list[ManualRoom], str, str]:
+    """
+    A Manual tab request, as sent by plan-export.ts:
+
+        {"rooms": [{"room": "CO_1", "labels": [{"x": 12.5, "y": 40.1, "text": "1"}, ...]}, ...],
+         "shape": "circle", "pdf_output": "single"}
+
+    x and y are in % of the plan image. Returns (rooms, shape, pdf_output).
+    Raises ValueError with a message for the user.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid request.")
+
+    shapes = {value for value, _ in SeatingSpecialForm.base_fields["shape_to_draw"].choices}
+    shape = payload.get("shape", "circle")
+    if shape not in shapes:
+        raise ValueError(f"Unknown shape: {shape}")
+
+    pdf_output = payload.get("pdf_output", PDF_SINGLE)
+    if pdf_output not in (PDF_SINGLE, PDF_PER_ROOM):
+        raise ValueError(f"Unknown download option: {pdf_output}")
+
+    rooms_data = payload.get("rooms")
+    if not isinstance(rooms_data, list) or not rooms_data:
+        raise ValueError("Select at least one room.")
+    if len(rooms_data) > MAX_MANUAL_ROOMS:
+        raise ValueError(f"At most {MAX_MANUAL_ROOMS} rooms at a time.")
+
+    rooms: list[ManualRoom] = []
+    for room_data in rooms_data:
+        if not isinstance(room_data, dict):
+            raise ValueError("Invalid request.")
+        name = str(room_data.get("room", ""))
+        image = find_room_image(name)
+        if image is None:
+            raise ValueError(f"No plan image found for: {name}")
+
+        labels_data = room_data.get("labels", [])
+        if not isinstance(labels_data, list) or len(labels_data) > MAX_LABELS_PER_ROOM:
+            raise ValueError(f"{name}: at most {MAX_LABELS_PER_ROOM} labels per room.")
+
+        labels: list[tuple[float, float, str]] = []
+        for label in labels_data:
+            try:
+                x, y = float(label["x"]), float(label["y"])
+                text = str(label["text"])[:MAX_LABEL_LENGTH]
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"{name}: invalid label.") from error
+            if not (0 <= x <= 100 and 0 <= y <= 100):  # also refuses NaN and infinities
+                raise ValueError(f"{name}: a label is outside the plan.")
+            labels.append((x, y, text))
+
+        # Files of the Manual tab end in _manual, so they don't replace the Automatic tab's previews
+        rooms.append(ManualRoom(image.name, f"{image.stem}_{token}_manual.jpg", labels))
+
+    return rooms, shape, pdf_output
+
+
 # ---------------------------------------------------------------------------
 # View
 # ---------------------------------------------------------------------------
 
 class GenerateRoomPlanView(FormView):
     """
-    One page with two tabs: "default" (this form, generated on the server) and
-    "special" (labels placed in the browser). Open on the special tab with
+    One page with two tabs: "default" (this form: seats numbered and drawn on the server) and
+    "special" (labels placed by hand in the browser, drawn on the server by
+    generate_manual_room_plans()). Open on the special tab with
     GenerateRoomPlanView.as_view(extra_context={"curr_tab": "special"}).
     """
 
     template_name = "public/rooms_plans.html"
     form_class = SeatingForm
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        """
+        "Reset all" (?reset): forget this user's uploaded special file, which is otherwise reused when
+        no new one is chosen, then reopen the page without any settings in its URL.
+        """
+        if "reset" in request.GET:
+            token: str | None = request.session.get("user_token")
+            if token:
+                remove_files(SPECIAL_DIR, f"{token}_*")
+            request.session.pop("special_file_path", None)
+            return redirect(request.path)
+        return super().get(request, *args, **kwargs)
+
+    def get_initial(self) -> dict[str, Any]:
+        """Settings from the URL (?rooms=CO_1,CM_1106&numbering_option=special...) when the page opens."""
+        initial = super().get_initial()
+        if self.request.method == "GET":
+            initial.update(initial_from_query(SeatingForm, self.request.GET))
+            # The rooms' order in the URL is the plans' order
+            rooms = rooms_from_query(self.request.GET, "rooms", csv_choices())
+            if rooms:
+                initial["csv_file"] = rooms
+                initial["room_order"] = json.dumps(rooms)
+        return initial
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         base_context = super().get_context_data(**kwargs)
@@ -202,23 +332,37 @@ class GenerateRoomPlanView(FormView):
             curr_tab="automatic"
         )
 
+        # The prefix keeps the special form's names and ids apart from the default form's.
+        # Its settings come from the URL, also after a POST (the script posts to the page's URL).
+        manual_initial = initial_from_query(SeatingSpecialForm, self.request.GET, prefix="special")
+        manual_rooms = rooms_from_query(self.request.GET, "special-rooms", image_choices())
+        if manual_rooms:
+            manual_initial["img_file"] = manual_rooms
+        manual_form = SeatingSpecialForm(prefix="special", initial=manual_initial)
+
         # non generic context variables
         view_context.update(
             forms={
                 "default": base_context["form"],
-                "manual": SeatingSpecialForm(prefix="special")
-            }
+                "manual": manual_form,
+            },
+            # What url-state.ts leaves out of the URL
+            url_defaults={
+                "default": url_defaults(base_context["form"]),
+                "manual": url_defaults(manual_form),
+            },
+            manual_prefix=self.request.GET.get("special-prefix", ""),
         )
 
-        # The prefix keeps the special form's names and ids apart from the default form's
         return view_context.as_dict()
 
-    def form_valid(self, form: SeatingForm) -> HttpResponse:
+    # Returns a FileResponse for downloads: django-stubs types form_valid() as returning an HttpResponse,
+    # which a FileResponse isn't (both are HttpResponseBase, and Django accepts either)
+    def form_valid(self, form: SeatingForm) -> HttpResponseBase:  # pyright: ignore[reportIncompatibleMethodOverride]
         data = form.cleaned_data
+        # Already in the order of the plans on the page (SeatingForm.clean)
         csv_files: list[str] = data["csv_file"]
         numbering_option: str = data["numbering_option"]
-        skipping_option: str = data["skipping_option"]
-        fill_all_seats: bool = data["fill_all_seats"]
         shape_to_draw = data["shape_to_draw"]
 
         # Empty "first seat number" means start at 1
@@ -226,30 +370,39 @@ class GenerateRoomPlanView(FormView):
 
         token = get_user_token(self.request)
 
-        # Room images
-        missing = [csv_file for csv_file in csv_files if csv_file not in CSV_TO_JPG_MAP]
+        # Room images: the image in map/ with the same name as the CSV (CO_1.csv -> CO_1.jpg),
+        # so new or renamed plans work without a code change
+        image_paths = [find_room_image(csv_file) for csv_file in csv_files]
+        missing = [csv_file for csv_file, path in zip(csv_files, image_paths) if path is None]
         if missing:
             return HttpResponse(f"No plan image found for: {', '.join(missing)}", status=404)
-        image_files = [CSV_TO_JPG_MAP[csv_file] for csv_file in csv_files]
+        image_files = [path.name for path in image_paths if path is not None]
 
         # Seats per room (each CSV is read once)
         seat_counts: list[int] = []
         for csv_file in csv_files:
-            count = count_csv_lines(CSV_DIR / csv_file)
+            count = count_seats(CSV_DIR / csv_file)
+
             if count is None:
                 return HttpResponse(f"Error reading CSV file: {csv_file}", status=500)
             seat_counts.append(count)
 
         # Special numbering file (new upload, or the one kept from a previous request)
         special_path = self._special_file_path(data["special_file"], token)
-        special_count = count_csv_lines(Path(special_path)) if special_path else None
 
-        # Special numbering reads its numbers from the file, whatever the skip option.
-        # (Skipping without a file just skips nothing.)
-        if numbering_option == "special" and special_path is None:
+        special_numbering = numbering_option == "special"
+        if special_numbering and special_path is None:
             return HttpResponse(
                 "Special numbering needs a special numbering CSV file. Upload one and try again.", status=400
             )
+
+        # Its ids are shared out between the rooms (seat_ranges), so they're counted here
+        special_count: int | None = None
+        if special_numbering and special_path:
+            try:
+                special_count = len(read_special_file(Path(special_path)))
+            except (RoomPlanError, OSError) as error:
+                return HttpResponse(f"Error reading the special numbering file: {error}", status=400)
 
         # generate_plans builds the path itself from csv_special_numbers/ + this name,
         # and treats an empty string as "no file"
@@ -259,11 +412,10 @@ class GenerateRoomPlanView(FormView):
             ranges = seat_ranges(
                 seat_counts,
                 numbering_option=numbering_option,
-                skipping_option=skipping_option,
-                fill_all_seats=fill_all_seats,
                 first_seat_number=first_seat_number,
                 last_seat_number=data["last_seat_number"],
                 special_count=special_count,
+                room_filling=data["room_filling"],
             )
         except ValueError as error:
             return HttpResponse(str(error), status=400)
@@ -277,32 +429,42 @@ class GenerateRoomPlanView(FormView):
                 last_seat=last,
             )
             for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
+            # Rooms left without numbers (fewer numbers than rooms, or "Fill rooms in order") get no seat map
+            if last >= first
         ]
 
         # Only remove this user's previous exports, not everyone's
         remove_files(EXPORT_DIR, f"*_{token}_export.*")
 
+        # Download: one PDF with a page per room, or a PDF per room (in a ZIP when there are several)
+        download = self.request.POST.get("action") == "download"
+        per_room = download and data["pdf_output"] == PDF_PER_ROOM
+        pdf_name = f"seat_map_{token}_export.pdf" if download and not per_room else None
+
         try:
-            generate_plans(
+            pdf_paths = generate_plans(
                 rooms,
                 numbering_option=numbering_option,
-                skipping_option=skipping_option,
                 special_file=special_name,
                 shape=shape_to_draw,
+                pdf_file=pdf_name,
+                pdf_per_room=per_room,
             )
         except RoomPlanError as error:
             return HttpResponse(f"Error during plan generation: {error}", status=500)
 
         export_paths = [EXPORT_DIR / room.export_file for room in rooms]
 
-        if self.request.POST.get("action") == "download":
-            zip_path = EXPORT_DIR / f"seat_map_{token}_export.zip"
-            with zipfile.ZipFile(zip_path, "w") as archive:
-                for export_path in export_paths:
-                    archive.write(export_path, export_path.name)
-            return FileResponse(zip_path.open("rb"), as_attachment=True, filename=zip_path.name)
+        if download:
+            return pdf_download(
+                pdf_paths,
+                [Path(room.image_file).stem for room in rooms],
+                per_room=per_room,
+                zip_path=EXPORT_DIR / f"seat_map_{token}_export.zip",
+            )
 
-        # "preview" (and the default)
+        # "preview" (and the default). The bound form keeps room_order, so the plans
+        # come back in the same order.
         return render(
             self.request,
             self.template_name,
@@ -332,8 +494,71 @@ class GenerateRoomPlanView(FormView):
 
 
 # ---------------------------------------------------------------------------
-# Room plan images (open to anonymous users, see LOGIN_REQUIRED_IGNORE_PATHS)
+# Room plan images and metadata (open to anonymous users, see LOGIN_REQUIRED_IGNORE_PATHS)
 # ---------------------------------------------------------------------------
+
+
+def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
+    """
+    A room plan's metadata, looked up like the map images ("CO_1", "CO_1.csv" and "CO_1.jpg"
+    all give CO_1):
+
+        {"room": "CO_1", "csv_file": "CO_1.csv", "seats": 42}
+
+    seats is null when the room has no seat list (manual-only plan) or it can't be read.
+    """
+    name = Path(room).stem
+    csv_file = find_room_csv(name)
+    if csv_file is None and find_room_image(name) is None:
+        raise Http404
+
+    seats = count_seats(CSV_DIR / csv_file) if csv_file else None
+    return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
+
+
+def special_file_sample(request: HttpRequest) -> HttpResponse:
+    """A sample special numbering file to download: an id column and an optional color column."""
+    response = HttpResponse(
+        content_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="special_numbering_sample.csv"'},
+    )
+    writer = csv.writer(response)  # quotes "rgb(0, 128, 0)", whose commas would split it otherwise
+    writer.writerow([SPECIAL_ID_COLUMN, SPECIAL_COLOR_COLUMN])
+    writer.writerows(SPECIAL_SAMPLE_ROWS)
+    return response
+
+
+@require_POST
+def generate_manual_room_plans(request: HttpRequest) -> HttpResponseBase:
+    """Manual tab: the PDFs of the labels placed by hand (JSON request, see parse_manual_request())."""
+    try:
+        payload = json.loads(request.body)
+    except ValueError:  # also an encoding error
+        return HttpResponseBadRequest("Invalid request.")
+
+    token = get_user_token(request)
+    try:
+        rooms, shape, pdf_output = parse_manual_request(payload, token)
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+
+    per_room = pdf_output == PDF_PER_ROOM
+    pdf_name = None if per_room else f"seat_map_{token}_manual.pdf"
+
+    # Only this user's previous Manual files
+    remove_files(EXPORT_DIR, f"*_{token}_manual.*")
+
+    try:
+        pdf_paths = generate_manual_plans(rooms, shape=shape, pdf_file=pdf_name, pdf_per_room=per_room)
+    except RoomPlanError as error:
+        return HttpResponse(f"Error during plan generation: {error}", status=500)
+
+    return pdf_download(
+        pdf_paths,
+        [Path(room.image_file).stem for room in rooms],
+        per_room=per_room,
+        zip_path=EXPORT_DIR / f"seat_map_{token}_manual.zip",
+    )
 
 
 def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> FileResponse:
@@ -345,15 +570,7 @@ def get_room_plan_file(request: HttpRequest, folder: str, filename: str) -> File
     export: only readable by the session that generated it.
     """
     if folder == "map":
-        room = Path(filename).stem.lower()
-        path = next(
-            (
-                image
-                for image in MAP_DIR.iterdir()
-                if image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS and image.stem.lower() == room
-            ),
-            None,
-        )
+        path = find_room_image(filename)
         if path is None:
             raise Http404
         return FileResponse(path.open("rb"))

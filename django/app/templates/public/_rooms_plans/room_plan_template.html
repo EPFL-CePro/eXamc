@@ -1,8 +1,26 @@
 {# Copied by the script once per selected room, on both tabs. The zoom and maximize buttons are only shown on Manual. #}
 <template id="room-plan-template">
-    <section class="room-plan">
+    <section class="room-plan bg-light p-2 rounded">
         <div class="d-flex align-items-center gap-2 mb-2">
-            <h6 class="room-plan-title mb-0 me-auto"></h6>
+            {# Drag to reorder (the arrows do the same with the keyboard) #}
+            <span class="text-body-secondary" data-drag-handle title="Drag to move this plan" aria-hidden="true">
+                <i class="fa-solid fa-grip-vertical"></i>
+            </span>
+            <h6 class="room-plan-title mb-0"></h6>
+            {# Filled in from the plan's metadata #}
+            <span class="room-plan-seats text-body-secondary small me-auto"></span>
+
+            <div class="btn-group btn-group-sm" role="group" aria-label="Order">
+                <button type="button" class="btn btn-outline-secondary" data-move="earlier"
+                        aria-label="Move this plan earlier">
+                    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" data-move="later"
+                        aria-label="Move this plan later">
+                    <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+
             <div class="room-plan-zoom btn-group btn-group-sm d-none" role="group" aria-label="Zoom">
                 <button type="button" class="btn btn-outline-secondary" data-zoom="out" aria-label="Zoom out">
                     <i class="fa-solid fa-magnifying-glass-minus" aria-hidden="true"></i>

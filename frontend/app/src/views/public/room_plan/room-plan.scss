@@ -4,6 +4,20 @@
     min-width: 0; // a grid item grows to fit the zoomed plan otherwise, instead of scrolling
 }
 
+// Reordering the plans (room-previews.ts)
+[data-drag-handle] {
+    cursor: grab;
+    touch-action: none; // a touch on the handle drags the plan instead of scrolling the page
+}
+
+.room-plan-dragging {
+    opacity: 0.5;
+
+    [data-drag-handle] {
+        cursor: grabbing;
+    }
+}
+
 // Moved into the PlanModal for the large view, so not nested under .room-plan
 .room-plan-viewport {
     overflow: auto;   // the plan scrolls when it is bigger than its container
@@ -45,11 +59,4 @@
     line-height: 1;
     white-space: nowrap;
     pointer-events: none; // a click on a label goes to the plan below, so labels can be placed close together
-}
-
-// Off-screen copy of a plan rendered by html2canvas for the Manual download
-#export-layout {
-    position: fixed;
-    top: 0;
-    left: -10000px;
 }

@@ -158,6 +158,9 @@ urlpatterns = [
     # ROOM PLAN
     path('generate_room_plan/', GenerateRoomPlanView.as_view(), name='generate_room_plan'),
     path("rooms_plans/<str:folder>/<str:filename>", get_room_plan_file, name="room_plan_file"),
+    path("rooms_plans/info/<str:room>/", views.get_room_plan_info, name="room_plan_info"),
+    path("rooms_plans/manual_pdf/", views.generate_manual_room_plans, name="room_plan_manual_pdf"),
+    path("rooms_plans/special_sample/", views.special_file_sample, name="room_plan_special_sample"),
 
     # CSVGEN
     path('csvgen/', views.csvgen, name="csvgen"),

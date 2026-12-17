@@ -1,25 +1,37 @@
 {# Manual tab: the form is never submitted (the script blocks it), seats are placed by clicking the plans #}
 <div class="d-flex flex-wrap gap-5" data-room-plan-tab="manual">
     <form id="manual-form" method="post" enctype="multipart/form-data" novalidate
-          class="flex-grow-1" style="max-width: var(--form-base-width)">
+          data-url-defaults="{{ url_defaults.manual }}"
+          class="flex-grow-1" style="max-width: 40rem">
         {% csrf_token %}
         {% include "public/_rooms_plans/_form_fields.html" with show_prefix_input=True %}
 
         <div class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-dark" id="btn-download-plans">
-                <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Download
+                <i class="fa-solid fa-file-pdf me-1" aria-hidden="true"></i>Download seat maps (PDF)
             </button>
             <button type="button" class="btn btn-outline-dark" id="btn-undo-label">
                 <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Undo
             </button>
         </div>
+        {# Filled in by the script if the download fails #}
+        <div id="manual-download-error" class="alert alert-danger py-2 mt-3 d-none" role="alert"></div>
     </form>
 
     {# Selected rooms: large clickable plans #}
     <div class="d-flex flex-column flex-grow-1" style="flex-basis: 30rem">
-        <h5 class="mb-1">Selected rooms</h5>
+        <div class="d-flex flex-wrap align-items-baseline column-gap-3 mb-1">
+            <h5 class="mb-0">Selected rooms</h5>
+            {# Seats of the rooms selected here (seat-total.ts) #}
+            <span class="text-body-secondary" data-total-seats aria-live="polite">
+                <i class="fa-solid fa-chair me-1" aria-hidden="true"></i>Seats available:
+                <strong class="text-body" data-total-seats-value>0</strong>
+                <span class="small" data-total-seats-note></span>
+            </span>
+        </div>
         <p class="text-body-secondary mb-0">
-            Select one or more rooms, then click on a plan to place seat numbers.
+            Select one or more rooms, then click on a plan to place seat numbers. Numbering follows the order
+            shown here: drag a plan by its handle, or use its arrows, to move it.
         </p>
 
         <hr>
