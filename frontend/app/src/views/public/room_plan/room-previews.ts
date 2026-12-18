@@ -33,6 +33,11 @@ function roomName(fileName: string): string {
     return fileName.replace(/\.[^.]+$/, "");
 }
 
+/** A room as people write it: "CO_1" -> "CO 1" (like room_label() on the server). */
+export function roomLabel(name: string): string {
+    return name.replaceAll("_", " ");
+}
+
 /** By URL, shared by both tabs: a room deselected then selected again isn't fetched twice. */
 const infoCache = new Map<string, Promise<RoomInfo | null>>();
 
@@ -138,11 +143,14 @@ export function initRoomPreviews(
         const name = roomName(value);
         block.dataset.value = value;
         block.dataset.room = name;
-        if (title) title.textContent = name;
+        if (title) title.textContent = roomLabel(name);
 
-        img.alt = `Plan of ${name}`;
+        img.alt = `Plan of ${roomLabel(name)}`;
         img.draggable = false; // only the handle moves a plan
-        img.addEventListener("load", () => img.classList.remove("d-none"));
+        img.addEventListener("load", () => {
+            img.classList.remove("d-none");
+            error?.classList.add("d-none"); // a later image (Automatic tab's preview) loaded after all
+        });
         img.addEventListener("error", () => error?.classList.remove("d-none"));
         img.src = mapUrl.replace("__file__", encodeURIComponent(name));
 

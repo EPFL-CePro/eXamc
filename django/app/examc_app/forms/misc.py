@@ -21,15 +21,20 @@ MAP_DIR = ROOMS_PLANS_ROOT / "map"
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
 
 
+def room_label(file_name: str) -> str:
+    """A room as people write it: "CO_1.csv" -> "CO 1"."""
+    return Path(file_name).stem.replace("_", " ")
+
+
 # Choices are callables so new room files show up without restarting the server.
 
 def csv_choices() -> list[tuple[str, str]]:
-    return sorted((path.name, path.stem) for path in CSV_DIR.glob("*.csv"))
+    return sorted((path.name, room_label(path.name)) for path in CSV_DIR.glob("*.csv"))
 
 
 def image_choices() -> list[tuple[str, str]]:
     return sorted(
-        (path.name, path.stem)
+        (path.name, room_label(path.name))
         for path in MAP_DIR.iterdir()
         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
     )
@@ -99,6 +104,8 @@ def room_select(**attrs: str | int) -> ExamcSelectMultiple:
         attrs={"data-room-select": "", **attrs},
         placeholder="Search a room...",
         empty_text="No room found",
+        # "co1", "CO 1", "co-1" all find CO_1
+        ignore_separators=True,
     )
 
 
@@ -157,7 +164,7 @@ class SeatingForm(forms.Form):
     special_file = forms.FileField(
         label="CSV file",
         required=False,
-        help_text="Columns: id, and optionally color (a name, #hex or rgb()).",
+        help_text="One row per seat: label, and optionally color (a name, #hex or rgb()). No label: seat left empty.",
         widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
     )
 

@@ -1,5 +1,6 @@
 import { initDefaultTab } from "./default-tab";
 import { initManualTab } from "./manual-tab";
+import { initLivePreviews } from "./plan-previews";
 import { roomNames } from "./room-previews";
 import { showSeatTotal } from "./seat-total";
 import { syncFormWithUrl } from "./url-state";
@@ -65,6 +66,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 form.action = window.location.href;
             });
 
+            // The plans show their numbers, redrawn by the server 2 s after the last change
+            const previews = initLivePreviews(form, defaultRooms.list, {
+                url: requireData(page, "previewUrl"),
+                mapUrl,
+                status: defaultRooms.pane.querySelector<HTMLElement>("[data-preview-status]"),
+            });
+            // Any setting (typing a seat number, choosing a file...); the rooms' changes come through onRoomsChange
+            form.addEventListener("input", () => previews.schedule());
+            form.addEventListener("change", () => previews.schedule());
+
             initDefaultTab({
                 select: defaultRooms.select,
                 list: defaultRooms.list,
@@ -81,6 +92,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 showSeatTotal(defaultRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), defaultRooms.list);
                 // Also runs once the rooms are shown, after the page loads: not before, or they'd be lost
                 updateUrl();
+                previews.schedule();
             });
         }
     }

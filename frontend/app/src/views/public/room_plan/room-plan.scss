@@ -18,6 +18,27 @@
     }
 }
 
+// Automatic tab: a plan being drawn with new numbers (plan-previews.ts): faded, with "Drawing…" over it
+.room-plan-loading {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.room-plan-updating {
+    .room-plan-loading {
+        display: flex;
+    }
+
+    .room-plan-frame img {
+        opacity: 0.4;
+        transition: opacity 0.2s;
+    }
+}
+
 // Moved into the PlanModal for the large view, so not nested under .room-plan
 .room-plan-viewport {
     overflow: auto;   // the plan scrolls when it is bigger than its container

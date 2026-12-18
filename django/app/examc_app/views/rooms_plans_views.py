@@ -3,16 +3,24 @@ import json
 import logging
 import math
 import secrets
+import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseBadRequest,
+    JsonResponse,
+)
 from django.http.response import HttpResponseBase
-from django.shortcuts import redirect, render
+from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView
@@ -28,11 +36,13 @@ from examc_app.forms.misc import (
 )
 from examc_app.utils.rooms_plans_functions import (
     SPECIAL_COLOR_COLUMN,
-    SPECIAL_ID_COLUMN,
+    SPECIAL_LABEL_COLUMN,
     ManualRoom,
     RoomPlan,
     RoomPlanError,
+    SpecialEntry,
     count_seats,
+    decode_csv,
     generate_manual_plans,
     generate_plans,
     read_special_file,
@@ -48,7 +58,6 @@ logger = logging.getLogger(__name__)
 ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
-SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 
 # Values of the forms' pdf_output
 PDF_SINGLE = "single"
@@ -62,10 +71,12 @@ MAX_LABEL_LENGTH = 30
 ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
 
-# The sample special file offered for download (special_file_sample)
+# The sample special file offered for download (special_file_sample): one row per seat, and a row
+# without a label for a seat left empty
 SPECIAL_SAMPLE_ROWS = [
     ("100001", ""),
     ("100002", "red"),
+    ("", ""),
     ("100003", "#1e90ff"),
     ("100004", "rgb(0, 128, 0)"),
     ("100005", "yellow"),
@@ -167,8 +178,9 @@ def seat_ranges(
     "fill" them one after the other, in order, leaving the remaining rooms with an empty range
     (last < first). No last number numbers every seat from the first number.
 
-    Special numbering places every id of the special file (special_count of them): the ranges are
-    then positions in the file (1 to special_count). First and last seat number don't apply.
+    Special numbering places every row of the special file (special_count of them, rows without a label
+    included: they leave their seat empty): the ranges are then positions in the file (1 to
+    special_count). First and last seat number don't apply.
     """
     share = fill_rooms_in_order if room_filling == ROOM_FILLING_IN_ORDER else calculate_seat_numbers
 
@@ -176,11 +188,12 @@ def seat_ranges(
         if special_count is None:
             raise ValueError("Special numbering needs a special numbering CSV file. Upload one and try again.")
         if special_count == 0:
-            raise ValueError("The special numbering file has no ids.")
+            raise ValueError("The special numbering file has no labels.")
         available = sum(seat_counts)
         if special_count > available:
             raise ValueError(
-                f"{special_count} ids don't fit in the {available} seats of the selected rooms. Select more rooms."
+                f"The {special_count} rows of the special numbering file don't fit in the {available} seats "
+                "of the selected rooms. Select more rooms."
             )
         firsts, lasts = share(seat_counts, 1, special_count)
     else:
@@ -285,6 +298,116 @@ def parse_manual_request(payload: Any, token: str) -> tuple[list[ManualRoom], st
     return rooms, shape, pdf_output
 
 
+class PlanRequestError(Exception):
+    """The settings can't give seat maps; the message is meant for the user."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class PlanRequest:
+    """What the Automatic tab's settings give: the seat range of every room, ready to draw."""
+
+    csv_files: list[str]     # every selected room, in the order of the plans
+    ranges: list[SeatRange]  # one per csv_files; empty (last < first) for a room left without numbers
+    rooms: list[RoomPlan]    # the rooms with numbers, in order: what generate_plans() draws
+    numbering_option: str
+    special_entries: list[SpecialEntry] | None  # special numbering: the file's rows, one per seat
+    shape: str
+
+
+def special_entries_from(uploaded: UploadedFile | None) -> list[SpecialEntry]:
+    """
+    The rows of the uploaded special file, read in memory: it isn't kept on the server, so every
+    request sends it. Raises PlanRequestError with a message for the user.
+    """
+    if uploaded is None:
+        raise PlanRequestError("Special numbering needs a special numbering CSV file. Choose one and try again.")
+    name = Path(uploaded.name or "special.csv").name
+    try:
+        return read_special_file(decode_csv(uploaded.read(), name), name)
+    except RoomPlanError as error:
+        raise PlanRequestError(f"Error reading the special numbering file: {error}") from error
+
+
+def plan_request(data: dict[str, Any], token: str) -> PlanRequest:
+    """
+    The seat range of every room from the Automatic tab's cleaned data (SeatingForm).
+    Raises PlanRequestError with a message for the user.
+    """
+    # Already in the order of the plans on the page (SeatingForm.clean)
+    csv_files: list[str] = data["csv_file"]
+    numbering_option: str = data["numbering_option"]
+
+    # Empty "first seat number" means start at 1
+    first_seat_number: int = data["first_seat_number"] if data["first_seat_number"] is not None else 1
+
+    # Room images: the image in map/ with the same name as the CSV (CO_1.csv -> CO_1.jpg),
+    # so new or renamed plans work without a code change
+    image_paths = [find_room_image(csv_file) for csv_file in csv_files]
+    missing = [csv_file for csv_file, path in zip(csv_files, image_paths) if path is None]
+    if missing:
+        raise PlanRequestError(f"No plan image found for: {', '.join(missing)}", status=404)
+    image_files = [path.name for path in image_paths if path is not None]
+
+    # Seats per room (each CSV is read once)
+    seat_counts: list[int] = []
+    for csv_file in csv_files:
+        count = count_seats(CSV_DIR / csv_file)
+        if count is None:
+            raise PlanRequestError(f"Error reading CSV file: {csv_file}", status=500)
+        seat_counts.append(count)
+
+    # Its rows are shared out between the rooms (seat_ranges), so they're read here
+    special_entries = special_entries_from(data["special_file"]) if numbering_option == "special" else None
+
+    try:
+        ranges = seat_ranges(
+            seat_counts,
+            numbering_option=numbering_option,
+            first_seat_number=first_seat_number,
+            last_seat_number=data["last_seat_number"],
+            special_count=len(special_entries) if special_entries is not None else None,
+            room_filling=data["room_filling"],
+        )
+    except ValueError as error:
+        raise PlanRequestError(str(error)) from error
+
+    rooms = [
+        RoomPlan(
+            image_file=image_file,
+            csv_file=csv_file,
+            export_file=export_file_name(image_file, token),
+            first_seat=first,
+            last_seat=last,
+        )
+        for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
+        # Rooms left without numbers (fewer numbers than rooms, or "Fill rooms in order") get no seat map
+        if last >= first
+    ]
+
+    return PlanRequest(
+        csv_files=csv_files,
+        ranges=ranges,
+        rooms=rooms,
+        numbering_option=numbering_option,
+        special_entries=special_entries,
+        shape=data["shape_to_draw"],
+    )
+
+
+def form_errors_text(form: SeatingForm) -> str:
+    """The form's errors as one line, each after its field's label."""
+    messages: list[str] = []
+    for name, errors in form.errors.items():
+        field = form.fields.get(name)
+        label = f"{field.label}: " if field is not None and field.label else ""
+        messages.extend(f"{label}{error}" for error in errors)
+    return " ".join(messages)
+
+
 # ---------------------------------------------------------------------------
 # View
 # ---------------------------------------------------------------------------
@@ -299,19 +422,6 @@ class GenerateRoomPlanView(FormView):
 
     template_name = "public/rooms_plans.html"
     form_class = SeatingForm
-
-    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-        """
-        "Reset all" (?reset): forget this user's uploaded special file, which is otherwise reused when
-        no new one is chosen, then reopen the page without any settings in its URL.
-        """
-        if "reset" in request.GET:
-            token: str | None = request.session.get("user_token")
-            if token:
-                remove_files(SPECIAL_DIR, f"{token}_*")
-            request.session.pop("special_file_path", None)
-            return redirect(request.path)
-        return super().get(request, *args, **kwargs)
 
     def get_initial(self) -> dict[str, Any]:
         """Settings from the URL (?rooms=CO_1,CM_1106&numbering_option=special...) when the page opens."""
@@ -360,78 +470,12 @@ class GenerateRoomPlanView(FormView):
     # which a FileResponse isn't (both are HttpResponseBase, and Django accepts either)
     def form_valid(self, form: SeatingForm) -> HttpResponseBase:  # pyright: ignore[reportIncompatibleMethodOverride]
         data = form.cleaned_data
-        # Already in the order of the plans on the page (SeatingForm.clean)
-        csv_files: list[str] = data["csv_file"]
-        numbering_option: str = data["numbering_option"]
-        shape_to_draw = data["shape_to_draw"]
-
-        # Empty "first seat number" means start at 1
-        first_seat_number: int = data["first_seat_number"] if data["first_seat_number"] is not None else 1
-
         token = get_user_token(self.request)
-
-        # Room images: the image in map/ with the same name as the CSV (CO_1.csv -> CO_1.jpg),
-        # so new or renamed plans work without a code change
-        image_paths = [find_room_image(csv_file) for csv_file in csv_files]
-        missing = [csv_file for csv_file, path in zip(csv_files, image_paths) if path is None]
-        if missing:
-            return HttpResponse(f"No plan image found for: {', '.join(missing)}", status=404)
-        image_files = [path.name for path in image_paths if path is not None]
-
-        # Seats per room (each CSV is read once)
-        seat_counts: list[int] = []
-        for csv_file in csv_files:
-            count = count_seats(CSV_DIR / csv_file)
-
-            if count is None:
-                return HttpResponse(f"Error reading CSV file: {csv_file}", status=500)
-            seat_counts.append(count)
-
-        # Special numbering file (new upload, or the one kept from a previous request)
-        special_path = self._special_file_path(data["special_file"], token)
-
-        special_numbering = numbering_option == "special"
-        if special_numbering and special_path is None:
-            return HttpResponse(
-                "Special numbering needs a special numbering CSV file. Upload one and try again.", status=400
-            )
-
-        # Its ids are shared out between the rooms (seat_ranges), so they're counted here
-        special_count: int | None = None
-        if special_numbering and special_path:
-            try:
-                special_count = len(read_special_file(Path(special_path)))
-            except (RoomPlanError, OSError) as error:
-                return HttpResponse(f"Error reading the special numbering file: {error}", status=400)
-
-        # generate_plans builds the path itself from csv_special_numbers/ + this name,
-        # and treats an empty string as "no file"
-        special_name = Path(special_path).name if special_path else ""
-
         try:
-            ranges = seat_ranges(
-                seat_counts,
-                numbering_option=numbering_option,
-                first_seat_number=first_seat_number,
-                last_seat_number=data["last_seat_number"],
-                special_count=special_count,
-                room_filling=data["room_filling"],
-            )
-        except ValueError as error:
-            return HttpResponse(str(error), status=400)
-
-        rooms = [
-            RoomPlan(
-                image_file=image_file,
-                csv_file=csv_file,
-                export_file=export_file_name(image_file, token),
-                first_seat=first,
-                last_seat=last,
-            )
-            for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
-            # Rooms left without numbers (fewer numbers than rooms, or "Fill rooms in order") get no seat map
-            if last >= first
-        ]
+            plan = plan_request(data, token)
+        except PlanRequestError as error:
+            return HttpResponse(str(error), status=error.status)
+        rooms = plan.rooms
 
         # Only remove this user's previous exports, not everyone's
         remove_files(EXPORT_DIR, f"*_{token}_export.*")
@@ -444,9 +488,9 @@ class GenerateRoomPlanView(FormView):
         try:
             pdf_paths = generate_plans(
                 rooms,
-                numbering_option=numbering_option,
-                special_file=special_name,
-                shape=shape_to_draw,
+                numbering_option=plan.numbering_option,
+                special_entries=plan.special_entries,
+                shape=plan.shape,
                 pdf_file=pdf_name,
                 pdf_per_room=per_room,
             )
@@ -472,25 +516,8 @@ class GenerateRoomPlanView(FormView):
                 form=form,
                 curr_tab="default",
                 export_files=[reverse("room_plan_file", args=["export", path.name]) for path in export_paths],
-                special_file=special_path,
             ),
         )
-
-    def _special_file_path(self, uploaded: UploadedFile | None, token: str) -> str | None:
-        """Save a newly uploaded special file, or reuse the one stored in the session."""
-        session = self.request.session
-
-        if uploaded is None:
-            stored: str | None = session.get("special_file_path")
-            return stored if stored and Path(stored).is_file() else None
-
-        # Replace only this user's previous file
-        remove_files(SPECIAL_DIR, f"{token}_*")
-        storage = FileSystemStorage(location=SPECIAL_DIR)
-        saved_name = storage.save(f"{token}_{Path(uploaded.name or 'special.csv').name}", uploaded)
-        path = storage.path(saved_name)
-        session["special_file_path"] = path
-        return path
 
 
 # ---------------------------------------------------------------------------
@@ -516,14 +543,66 @@ def get_room_plan_info(request: HttpRequest, room: str) -> JsonResponse:
     return JsonResponse({"room": name, "csv_file": csv_file, "seats": seats})
 
 
+@require_POST
+def room_plan_previews(request: HttpRequest) -> JsonResponse:
+    """
+    Automatic tab: redraw the previews of some rooms with the form's settings, as the page changes.
+    Posted by plan-previews.ts: the default form's fields (with the special file, which isn't kept on the
+    server), and "preview_rooms" (a JSON list of
+    csv_file values, the rooms to draw). The ranges are computed for every selected room, since
+    they depend on each other, but only the rooms asked for are drawn:
+
+        {"ranges": {"CO_1.csv": [1, 80], ...}, "special_count": null,
+         "plans": {"CO_1.csv": "/rooms_plans/export/CO_1_..._export.jpg?v=1734520000000"}}
+
+    A room asked for without a plan in "plans" has no numbers: its plain map is shown.
+    Errors: {"error": "message for the user"}.
+    """
+    form = SeatingForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return JsonResponse({"error": form_errors_text(form)}, status=400)
+
+    try:
+        wanted: Any = json.loads(request.POST.get("preview_rooms", "[]"))
+    except ValueError:
+        wanted = None
+    if not isinstance(wanted, list):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    data = form.cleaned_data
+    token = get_user_token(request)
+    try:
+        plan = plan_request(data, token)
+    except PlanRequestError as error:
+        return JsonResponse({"error": str(error)}, status=error.status)
+
+    rooms = [room for room in plan.rooms if room.csv_file in wanted]
+    try:
+        generate_plans(rooms, numbering_option=plan.numbering_option, special_entries=plan.special_entries,
+                       shape=plan.shape)
+    except RoomPlanError as error:
+        return JsonResponse({"error": f"Error during plan generation: {error}"}, status=500)
+
+    # The same file is rewritten each time: a new URL, so the browser doesn't show its cached copy
+    version = time.time_ns() // 1_000_000
+    return JsonResponse({
+        "ranges": {csv_file: list(seat_range) for csv_file, seat_range in zip(plan.csv_files, plan.ranges)},
+        "special_count": len(plan.special_entries) if plan.special_entries is not None else None,
+        "plans": {
+            room.csv_file: f"{reverse('room_plan_file', args=['export', room.export_file])}?v={version}"
+            for room in rooms
+        },
+    })
+
+
 def special_file_sample(request: HttpRequest) -> HttpResponse:
-    """A sample special numbering file to download: an id column and an optional color column."""
+    """A sample special numbering file to download: a label column and an optional color column."""
     response = HttpResponse(
         content_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="special_numbering_sample.csv"'},
     )
     writer = csv.writer(response)  # quotes "rgb(0, 128, 0)", whose commas would split it otherwise
-    writer.writerow([SPECIAL_ID_COLUMN, SPECIAL_COLOR_COLUMN])
+    writer.writerow([SPECIAL_LABEL_COLUMN, SPECIAL_COLOR_COLUMN])
     writer.writerows(SPECIAL_SAMPLE_ROWS)
     return response
 
