@@ -1,4 +1,5 @@
 import csv
+import io
 import logging
 import math
 import re
@@ -11,7 +12,15 @@ from pathlib import Path
 
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
-from reportlab.lib.colors import Blacker, Color, HexColor, Whiter, black, cssParse, getAllNamedColors
+from reportlab.lib.colors import (
+    Blacker,
+    Color,
+    HexColor,
+    Whiter,
+    black,
+    cssParse,
+    getAllNamedColors,
+)
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFError, TTFont
@@ -23,7 +32,6 @@ ROOMS_PLANS_ROOT = Path(settings.ROOMS_PLANS_ROOT)
 MAP_DIR = ROOMS_PLANS_ROOT / "map"
 CSV_DIR = ROOMS_PLANS_ROOT / "csv"
 EXPORT_DIR = ROOMS_PLANS_ROOT / "export"
-SPECIAL_DIR = ROOMS_PLANS_ROOT / "csv_special_numbers"
 FONT_PATH = ROOMS_PLANS_ROOT / "NotoSans-Bold.ttf"
 FONT_NAME = "NotoSans-Bold"  # as registered in the PDF
 
@@ -59,12 +67,17 @@ BACKGROUND_SHARES = (0.25, 0.15, 0.05, 0.0)
 LIGHT_TINT_FACTOR = 0.4             # light tints keep less of the color (0.25 -> 10%): a pale tint
 MIN_CONTRAST = 4.5                  # WCAG 2.1 contrast ratio for normal text
 
-# Special file: an "id" column (the text written on the seat) and an optional "color" column
-SPECIAL_ID_COLUMN = "id"
+# Special file: a "label" column (the text written on the seat; "id" in older files) and an optional
+# "color" column. Row N after the header is for seat N; a row without a label is a seat left empty.
+SPECIAL_LABEL_COLUMN = "label"
+SPECIAL_LABEL_ALIASES = (SPECIAL_LABEL_COLUMN, "id")
 SPECIAL_COLOR_COLUMN = "color"
 
 # Accepted headers of a seat file (any case); a file can also have no header
 SEAT_HEADERS = (["x", "y"], ["x", "y", "label"])
+
+# A seat of a seat file: its (x, y), or None for a gap (an empty line), which takes a number but has no mark
+SeatSlot = tuple[int, int] | None
 
 
 class RoomPlanError(Exception):
@@ -94,9 +107,12 @@ class SeatMark:
 
 @dataclass(frozen=True)
 class SpecialEntry:
-    """One row of the special file: the id written on a seat, and its color (None: the default red)."""
+    """
+    One row of the special file, for one seat: the label written on it ("": the seat is left empty,
+    without a mark), and its color (None: the default red).
+    """
 
-    id: str
+    label: str
     color: RGB | None = None
 
 
@@ -107,16 +123,6 @@ class ManualRoom:
     image_file: str   # in map/
     export_file: str  # base name of its files in export/ (its PDF is this name with .pdf)
     labels: list[tuple[float, float, str]]  # (x %, y %, text)
-
-
-@dataclass(frozen=True)
-class ManualRoom:
-    """One room of the Manual tab: labels placed by hand on its plan, in % of the image."""
-
-    image_file: str   # in map/
-    export_file: str  # base name of its files in export/ (its PDF is this name with .pdf)
-    labels: list[tuple[float, float, str]]  # (x %, y %, text)
-
 
 @dataclass(frozen=True)
 class RoomLayout:
@@ -134,62 +140,107 @@ class RoomLayout:
 # CSV reading
 # ---------------------------------------------------------------------------
 
-def _read_rows(path: Path) -> list[list[str]]:
-    """Non-empty CSV rows, with every cell stripped. Raises OSError if the file can't be opened."""
+def _read_rows(path: Path) -> list[tuple[int, list[str]]]:
+    """The rows of a CSV file, see _parse_rows(). Raises OSError if the file can't be opened."""
     try:
         # utf-8-sig: a BOM (added by Excel) isn't part of the first cell
         with path.open(newline="", encoding="utf-8-sig") as file:
-            rows = ([cell.strip() for cell in row] for row in csv.reader(file))
-            return [row for row in rows if any(row)]
+            text = file.read()
     except UnicodeDecodeError as error:
         raise RoomPlanError(f"{path.name}: not a UTF-8 text file") from error
+    return _parse_rows(text)
+
+
+def _parse_rows(text: str) -> list[tuple[int, list[str]]]:
+    """
+    Every CSV row as (line number, cells), with every cell stripped. An empty line (or one with only
+    empty cells, like ";;") is an empty list. Values are separated by commas, or by semicolons if the
+    first non-empty line has one (as Excel saves CSV in many languages).
+    """
+    first_line = next((line for line in text.splitlines() if line.strip()), "")
+    delimiter = ";" if ";" in first_line else ","
+
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    rows: list[tuple[int, list[str]]] = []
+    for row in reader:
+        cells = [cell.strip() for cell in row]
+        rows.append((reader.line_num, cells if any(cells) else []))
+    return rows
+
+
+def _to_float(value: str) -> float:
+    """A number, with a decimal point or a decimal comma ("12.5" or "12,5"). Raises ValueError."""
+    return float(value.replace(",", "."))
 
 
 def _is_number(value: str) -> bool:
     try:
-        float(value)
+        _to_float(value)
     except ValueError:
         return False
     return True
 
 
-def read_seat_coordinates(path: Path) -> list[tuple[int, int]]:
-    """
-    The seats of a room plan, in numbering order: the (x, y) of each seat, in pixels of the plan image.
+def _strip_trailing_empty_rows(rows: list[tuple[int, list[str]]]) -> list[tuple[int, list[str]]]:
+    """The rows without the empty lines at the end of the file (they would only be gaps after the last seat)."""
+    end = next((index + 1 for index in range(len(rows) - 1, -1, -1) if rows[index][1]), 0)
+    return rows[:end]
 
-    Rows are "x,y" or "x,y,label". A first row that isn't numbers is a header ("x,y" or "x,y,label",
-    any case) and is skipped. When every seat has a number as its label, seats are sorted by label,
-    so rows saved out of order still number right; otherwise they stay in row order.
+
+def read_seat_coordinates(path: Path) -> list[SeatSlot]:
+    """
+    The seats of a room plan, in numbering order: the (x, y) of each seat, in pixels of the plan image,
+    or None for a gap.
+
+    Rows are "x,y" or "x,y,label", separated by commas or semicolons ("x;y;label", where coordinates
+    can have a decimal comma). A first row that isn't numbers is a header ("x,y" or "x,y,label", any
+    case) and is skipped.
+
+    Each line after the header is a seat, so a row's seat is its line number minus the header's: with
+    the header on line 1, the row on line 200 is seat 199. An empty line is a skipped seat: it takes a
+    number (or a special entry) with no mark. Without a header, the row on line N is seat N. Empty lines
+    before the header, or after the last seat, are ignored.
+
+    When every seat has a number as its label, seats are sorted by label, so rows saved out of order
+    still number right; empty lines are then ignored (row order means nothing). Otherwise they stay
+    in row order.
     Raises RoomPlanError if a row is wrong, OSError if the file can't be opened.
     """
-    rows = _read_rows(path)
+    rows = _strip_trailing_empty_rows(_read_rows(path))
 
-    if rows and not _is_number(rows[0][0]):
-        header = rows.pop(0)
+    first = next((index for index, (_, row) in enumerate(rows) if row), len(rows))
+    if first < len(rows) and not _is_number(rows[first][1][0]):
+        row_no, header = rows[first]
         if [name.lower() for name in header] not in SEAT_HEADERS:
-            raise RoomPlanError(f"{path.name}, row 1: expected the header \"x,y\" or \"x,y,label\", "
+            raise RoomPlanError(f"{path.name}, row {row_no}: expected the header \"x,y\" or \"x,y,label\", "
                                 f"got \"{','.join(header)}\"")
-        first_row_no = 2
-    else:
-        first_row_no = 1
+        rows = rows[first + 1:]  # every line after the header is a seat, empty or not
 
-    seats: list[tuple[int, int, str]] = []
-    for row_no, row in enumerate(rows, start=first_row_no):
+    slots: list[tuple[int, int, str] | None] = []
+    for row_no, row in rows:
+        if not row:
+            slots.append(None)  # a gap
+            continue
         try:
-            x, y = round(float(row[0])), round(float(row[1]))
+            x, y = round(_to_float(row[0])), round(_to_float(row[1]))
         except (IndexError, ValueError) as error:
             raise RoomPlanError(f"{path.name}, row {row_no}: expected \"x,y\" or \"x,y,label\", "
                                 f"got \"{','.join(row)}\"") from error
-        seats.append((x, y, row[2] if len(row) > 2 else ""))
+        slots.append((x, y, row[2] if len(row) > 2 else ""))
 
+    seats = [slot for slot in slots if slot is not None]
     if seats and all(label.isdigit() for _, _, label in seats):
         seats.sort(key=lambda seat: int(seat[2]))  # sort() is stable: equal labels keep their row order
+        slots = list(seats)  # no gaps
 
-    return [(x, y) for x, y, _ in seats]
+    return [None if slot is None else (slot[0], slot[1]) for slot in slots]
 
 
 def count_seats(path: Path) -> int | None:
-    """Number of seats of a room plan, counted the way they are drawn (None if the file can't be read)."""
+    """
+    Number of seats of a room plan, counted the way they are numbered: gaps included, as each takes a
+    number (None if the file can't be read).
+    """
     try:
         return len(read_seat_coordinates(path))
     except (RoomPlanError, OSError):
@@ -220,36 +271,61 @@ def parse_color(value: str) -> RGB:
     return _to_rgb(color)
 
 
-def read_special_file(path: Path) -> list[SpecialEntry]:
+def decode_csv(content: bytes, name: str) -> str:
     """
-    The rows of a special file, in order. With a header, its "id" column holds the ids and its
-    optional "color" column their colors (columns in any order, any case); without one, the ids are
-    the first column and the colors the second. An empty color means the default.
-    Raises RoomPlanError for a missing id or an unknown color, OSError if the file can't be opened.
+    The text of an uploaded CSV file: UTF-8 (with or without the BOM Excel adds), or else Windows-1252,
+    as Excel saves "CSV (semicolon)" files in many languages.
     """
-    rows = _read_rows(path)
-    id_column, color_column, first_row_no = 0, 1, 1
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            return content.decode("cp1252")
+        except UnicodeDecodeError as error:
+            raise RoomPlanError(f"{name}: not a text file") from error
 
-    if rows:
-        header = [name.lower() for name in rows[0]]
-        if SPECIAL_ID_COLUMN in header:
-            id_column = header.index(SPECIAL_ID_COLUMN)
+
+def read_special_file(text: str, name: str) -> list[SpecialEntry]:
+    """
+    The special file's rows, one per seat, in order: row N after the header is for seat N. Values are
+    separated by commas or semicolons.
+
+    With a header, its "label" (or "id") column holds the labels and its optional "color" column their
+    colors (columns in any order, any case); without one, the labels are the first column and the colors
+    the second, and line N is for seat N. A row without a label (";" or an empty line) is a seat left
+    empty: it gets no mark. Empty lines before the header, and rows without a label after the last label,
+    are ignored. An empty color means the default.
+    Raises RoomPlanError for an unknown color. `name` is the file's name, for the messages.
+    """
+    rows = _parse_rows(text)
+    label_column, color_column = 0, 1
+
+    first = next((index for index, (_, row) in enumerate(rows) if row), len(rows))
+    if first < len(rows):
+        header = [cell.lower() for cell in rows[first][1]]
+        label_name = next((alias for alias in SPECIAL_LABEL_ALIASES if alias in header), None)
+        if label_name is not None:
+            label_column = header.index(label_name)
             color_column = header.index(SPECIAL_COLOR_COLUMN) if SPECIAL_COLOR_COLUMN in header else -1
-            rows, first_row_no = rows[1:], 2
+            rows = rows[first + 1:]  # every line after the header is a seat, with a label or not
+
+    def cell(row: list[str], column: int) -> str:
+        return row[column] if 0 <= column < len(row) else ""
+
+    # Rows without a label after the last label: no seats to leave empty
+    while rows and not cell(rows[-1][1], label_column):
+        rows.pop()
 
     entries: list[SpecialEntry] = []
-    for row_no, row in enumerate(rows, start=first_row_no):
-        seat_id = row[id_column] if id_column < len(row) else ""
-        if not seat_id:
-            raise RoomPlanError(f"{path.name}, row {row_no}: missing id")
-
-        color_text = row[color_column] if 0 <= color_column < len(row) else ""
+    for row_no, row in rows:
+        label = cell(row, label_column)
+        color_text = cell(row, color_column) if label else ""
         try:
             color = parse_color(color_text) if color_text else None
         except ValueError as error:
-            raise RoomPlanError(f"{path.name}, row {row_no}: unknown color \"{color_text}\" "
+            raise RoomPlanError(f"{name}, row {row_no}: unknown color \"{color_text}\" "
                                 f"(use a name, #hex or rgb())") from error
-        entries.append(SpecialEntry(seat_id, color))
+        entries.append(SpecialEntry(label, color))
     return entries
 
 
@@ -364,31 +440,39 @@ def room_layout(room: RoomPlan, *, special_entries: list[SpecialEntry] | None) -
 
     With special_entries, the room's seats get the entries first_seat to last_seat (1-based) of the
     special file, in their colors; otherwise the numbers first_seat to last_seat.
+    A gap in the seat file takes a number (or a special entry) and draws nothing, and so does an entry
+    without a label.
     """
-    seats = read_seat_coordinates(CSV_DIR / room.csv_file)
+    slots = read_seat_coordinates(CSV_DIR / room.csv_file)
     with Image.open(MAP_DIR / room.image_file) as image:
         width, height = image.size
 
     marks: list[SeatMark] = []
     number = room.first_seat
-    for x, y in seats:
+    for slot in slots:
         if number > room.last_seat:
             break
+        if special_entries is not None and number > len(special_entries):
+            break
+
+        if slot is None:  # a gap: skip this number
+            number += 1
+            continue
+        x, y = slot
 
         if special_entries is not None:
             # Special numbering: `number` is the entry's position in the file (1-based)
-            if number > len(special_entries):
-                break
             entry = special_entries[number - 1]
-            text_color, fill_color = mark_colors(entry.color)
-            marks.append(SeatMark(x, y, entry.id, text_color=text_color, fill_color=fill_color))
+            if entry.label:  # no label: the seat is left empty
+                text_color, fill_color = mark_colors(entry.color)
+                marks.append(SeatMark(x, y, entry.label, text_color=text_color, fill_color=fill_color))
         else:
             marks.append(SeatMark(x, y, str(number)))
 
         number += 1
 
-    # From all the seats: the marks are the same size however many are numbered
-    radius = mark_radius(seats, width)
+    # From all the seats (not the gaps): the marks are the same size however many are numbered
+    radius = mark_radius([slot for slot in slots if slot is not None], width)
     return _sized_layout(room.image_file, room.export_file, width, height, radius, marks)
 
 
@@ -536,7 +620,7 @@ def generate_plans(
     rooms: Sequence[RoomPlan],
     *,
     numbering_option: str,
-    special_file: str,
+    special_entries: list[SpecialEntry] | None,
     shape: str,
     pdf_file: str | None = None,
     pdf_per_room: bool = False,
@@ -545,21 +629,17 @@ def generate_plans(
     Automatic tab: number the seats of every room and draw them, as a preview image per room in
     export/ (RoomPlan.export_file), and as PDFs (see _write_pdfs). Returns the PDFs written.
 
-    special_file is a file name in csv_special_numbers/, or "" for none (see read_special_file()).
-    With special numbering, its ids (and colors) are written on the seats: each room's first_seat
-    and last_seat are then positions in the file.
+    With special numbering, the special file's labels (and colors) are written on the seats (see
+    read_special_file()): each room's first_seat and last_seat are then positions in the file.
     Raises RoomPlanError with a message for the user.
     """
-    special_path = SPECIAL_DIR / special_file if special_file else None
-    special_numbering = numbering_option == "special"
-
-    if special_numbering and special_path is None:
-        raise RoomPlanError("Special numbering needs a special numbering CSV file.")
+    if numbering_option == "special":
+        if special_entries is None:
+            raise RoomPlanError("Special numbering needs a special numbering CSV file.")
+    else:
+        special_entries = None
 
     with _plan_errors():
-        # Read the special file once for all rooms
-        special_entries = read_special_file(special_path) if special_numbering and special_path else None
-
         layouts = [
             room_layout(room, special_entries=special_entries) for room in rooms
         ]

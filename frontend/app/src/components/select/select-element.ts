@@ -13,6 +13,9 @@ let nextId = 0;
 /** Lowercases and strips accents, so the search ignores case and diacritics. */
 const normalize = (text: string): string => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
+/** Spaces, underscores and dashes: left out of the search with `ignore-separators`. */
+const SEPARATORS = /[\s_\-\u2010-\u2015]+/gu;
+
 function toChoice(option: string | SelectOption): Choice {
     return typeof option === 'string' ? { value: option, label: option } : { ...option, label: option.label || option.value };
 }
@@ -50,7 +53,8 @@ function readOptionElements(host: HTMLElement): { options: Choice[]; selected: s
  * `multiple`: the last given). Setting it doesn't fire `change`.
  * Attributes: `multiple`, `name` (one form entry per value), `placeholder` (shown while nothing is selected),
  * `empty-text` (default "No match"), `max-results` (choices listed at once, default 50), `disabled`,
- * `required`, `aria-label` (when no `<label for>` names it).
+ * `required`, `aria-label` (when no `<label for>` names it), `ignore-separators` (the search ignores
+ * spaces, underscores and dashes, so "co1" and "co-1" find "CO_1").
  * Events: `change` (bubbles), when the user adds or removes a value.
  * CSS: `--examc-select-max-height` (height of the list).
  *
@@ -294,9 +298,12 @@ export class SelectElement extends HTMLElement {
     /** Lists the choices matching the search, not selected yet; the first one is active. */
     private renderResults(): void {
         if (!this.parts) return;
-        const needle = normalize(this.parts.input.value.trim());
+        const ignoreSeparators = this.hasAttribute('ignore-separators');
+        const key = (text: string): string => ignoreSeparators ? normalize(text).replace(SEPARATORS, '') : normalize(text);
+        const needle = key(this.parts.input.value.trim());
+        // Without separators, a search can't run from the label into the value: they're kept apart by a line break
         const index = this.searchIndex ??= this.choices.map((choice) =>
-            normalize(`${choice.label} ${choice.value} ${choice.keywords ?? ''}`));
+            [choice.label, choice.value, choice.keywords ?? ''].map(key).join(ignoreSeparators ? '\n' : ' '));
 
         const matches = this.choices.filter((choice, i) =>
             !this.selected.has(choice.value) && (!needle || index[i]?.includes(needle)));

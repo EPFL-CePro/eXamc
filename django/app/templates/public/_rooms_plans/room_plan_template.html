@@ -8,7 +8,9 @@
             </span>
             <h6 class="room-plan-title mb-0"></h6>
             {# Filled in from the plan's metadata #}
-            <span class="room-plan-seats text-body-secondary small me-auto"></span>
+            <span class="room-plan-seats text-body-secondary small"></span>
+            {# Automatic tab: the numbers this room gets (plan-previews.ts) #}
+            <span class="room-plan-numbers text-body-secondary small me-auto"></span>
 
             <div class="btn-group btn-group-sm" role="group" aria-label="Order">
                 <button type="button" class="btn btn-outline-secondary" data-move="earlier"
@@ -43,6 +45,12 @@
         <div class="room-plan-viewport">
             <div class="room-plan-frame">
                 <img class="d-none" alt="">
+                {# Automatic tab: shown while the plan is drawn with its numbers (plan-previews.ts) #}
+                <div class="room-plan-loading">
+                    <span class="badge text-bg-light border shadow-sm fw-normal fs-6 px-3 py-2">
+                        <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Drawing…
+                    </span>
+                </div>
             </div>
         </div>
     </section>

@@ -1,3 +1,4 @@
+import { roomLabel } from "./room-previews";
 import { ExamcModal } from "@examc/modals";
 
 /** Zoom steps, 1 = plan fits the width. */
@@ -103,7 +104,7 @@ export function setupZoom(block: HTMLElement, frame: HTMLElement, onUndo: () => 
         // Taken out rather than hidden, so the zoom buttons' group keeps its rounded corners
         maximizeButton?.remove();
 
-        const modal = new PlanModal(block.dataset.room ?? "", controls, viewport, onUndo, () => {
+        const modal = new PlanModal(roomLabel(block.dataset.room ?? ""), controls, viewport, onUndo, () => {
             if (maximizeButton) controls.append(maximizeButton);
             maximizeButton?.focus();
         });

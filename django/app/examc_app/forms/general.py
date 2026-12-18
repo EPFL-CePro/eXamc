@@ -99,8 +99,12 @@ class _ExamcSelectMixin:
         placeholder: str = "Search...",
         empty_text: str | None = None,
         max_results: int | None = None,
+        ignore_separators: bool = False,
     ) -> None:
         defaults: dict[str, Any] = {"placeholder": placeholder}
+        if ignore_separators:
+            # The search ignores spaces, underscores and dashes (e.g. room names: "co1" finds "CO_1")
+            defaults["ignore-separators"] = True
         if empty_text:
             defaults["empty-text"] = empty_text
         if max_results:

@@ -13,14 +13,15 @@
          data-current-tab="{{ curr_tab|default:'default' }}"
          data-map-url="{% url 'room_plan_file' 'map' '__file__' %}"
          data-info-url="{% url 'room_plan_info' '__file__' %}"
-         data-manual-pdf-url="{% url 'room_plan_manual_pdf' %}">
+         data-manual-pdf-url="{% url 'room_plan_manual_pdf' %}"
+         data-preview-url="{% url 'room_plan_previews' %}">
 
         {% pill_header title="Room plan generator" icon="fas fa-chair" prefix="room-plan-generator" %}
             {% pill_tab "automatic" label="Automatic" icon="fas fa-map" %}
             {% pill_tab "manual" label="Manual" icon="fas fa-map-location" %}
 
-            {# Back to the default settings on both tabs (the view also forgets the uploaded CSV file) #}
-            <a href="{% url 'generate_room_plan' %}?reset" class="btn btn-outline-secondary btn-sm ms-auto align-self-center"
+            {# Back to the default settings on both tabs: the page without settings in its URL #}
+            <a href="{% url 'generate_room_plan' %}" class="btn btn-outline-secondary btn-sm ms-auto align-self-center"
                id="btn-reset-all">
                 <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Reset all
             </a>
