@@ -87,6 +87,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     'input[name="first_seat_number"], input[name="last_seat_number"]',
                 )),
                 seatNumberRow: form.querySelector<HTMLElement>("#div-seat_numbers"),
+                roomFillingRow: form.querySelector<HTMLElement>("#div-room_filling"),
             }, template, mapUrl, infoUrl, () => {
                 // "Seats available" next to the tab's "Selected rooms"
                 showSeatTotal(defaultRooms.pane.querySelector<HTMLElement>("[data-total-seats]"), defaultRooms.list);

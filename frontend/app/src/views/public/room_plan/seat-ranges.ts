@@ -16,8 +16,6 @@ export interface RangeSettings {
     firstSeat: number | null;
     /** Empty: every seat. */
     lastSeat: number | null;
-    /** Rows of the special file, one per seat, labelled or not (special numbering only). */
-    specialCount: number | null;
 }
 
 /** Thrown with the server's message, for settings that can't give seat maps. */
@@ -75,27 +73,20 @@ const inOrder: Shares = (seatCounts, first, last) => {
 };
 
 /**
- * One range per room, in the order of `seatCounts`. With special numbering, the ranges are positions
- * in the special file. Throws a SeatRangeError for impossible settings.
+ * One range per room, in the order of `seatCounts`. With special numbering, a room's range is the ids
+ * of its seats, numbered across the rooms in order. Throws a SeatRangeError for impossible settings.
  */
 export function seatRanges(seatCounts: number[], settings: RangeSettings): SeatRange[] {
-    const share = settings.filling === "fill" ? inOrder : spread;
-
     if (settings.numbering === "special") {
-        const count = settings.specialCount;
-        if (count === null) {
-            throw new SeatRangeError("Special numbering needs a special numbering CSV file. Upload one and try again.");
-        }
-        if (count === 0) throw new SeatRangeError("The special numbering file has no labels.");
-        const available = seatCounts.reduce((sum, seats) => sum + seats, 0);
-        if (count > available) {
-            throw new SeatRangeError(
-                `The ${count} rows of the special numbering file don't fit in the ${available} seats ` +
-                    "of the selected rooms. Select more rooms.",
-            );
-        }
-        return share(seatCounts, 1, count);
+        let next = 1;
+        return seatCounts.map((count) => {
+            const range: SeatRange = [next, next + count - 1];
+            next += count;
+            return range;
+        });
     }
+
+    const share = settings.filling === "fill" ? inOrder : spread;
 
     const first = settings.firstSeat ?? 1;
     const last = settings.lastSeat ?? first + seatCounts.reduce((sum, seats) => sum + seats, 0) - 1;

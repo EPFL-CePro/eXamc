@@ -67,10 +67,10 @@ BACKGROUND_SHARES = (0.25, 0.15, 0.05, 0.0)
 LIGHT_TINT_FACTOR = 0.4             # light tints keep less of the color (0.25 -> 10%): a pale tint
 MIN_CONTRAST = 4.5                  # WCAG 2.1 contrast ratio for normal text
 
-# Special file: a "label" column (the text written on the seat; "id" in older files) and an optional
-# "color" column. Row N after the header is for seat N; a row without a label is a seat left empty.
+# Special file: "id" (a seat, numbered across the selected rooms in the order of the plans), "label"
+# (the text written on it) and an optional "color". Seats without a row are left empty.
+SPECIAL_ID_COLUMN = "id"
 SPECIAL_LABEL_COLUMN = "label"
-SPECIAL_LABEL_ALIASES = (SPECIAL_LABEL_COLUMN, "id")
 SPECIAL_COLOR_COLUMN = "color"
 
 # Accepted headers of a seat file (any case); a file can also have no header
@@ -107,13 +107,15 @@ class SeatMark:
 
 @dataclass(frozen=True)
 class SpecialEntry:
-    """
-    One row of the special file, for one seat: the label written on it ("": the seat is left empty,
-    without a mark), and its color (None: the default red).
-    """
+    """One row of the special file: the label written on its seat, and its color (None: the default red)."""
 
     label: str
     color: RGB | None = None
+
+
+# The special file's rows by seat id: seats are numbered across the selected rooms, in the order of
+# the plans (the first room's seats are 1 to n, the next room's start at n + 1)
+SpecialEntries = dict[int, SpecialEntry]
 
 
 @dataclass(frozen=True)
@@ -285,47 +287,56 @@ def decode_csv(content: bytes, name: str) -> str:
             raise RoomPlanError(f"{name}: not a text file") from error
 
 
-def read_special_file(text: str, name: str) -> list[SpecialEntry]:
+def read_special_file(text: str, name: str) -> SpecialEntries:
     """
-    The special file's rows, one per seat, in order: row N after the header is for seat N. Values are
-    separated by commas or semicolons.
+    The special file's labels by seat id. Columns: id, label and optionally color, in any order, any
+    case, separated by commas or semicolons; without a header, they are id, label, color in that order.
 
-    With a header, its "label" (or "id") column holds the labels and its optional "color" column their
-    colors (columns in any order, any case); without one, the labels are the first column and the colors
-    the second, and line N is for seat N. A row without a label (";" or an empty line) is a seat left
-    empty: it gets no mark. Empty lines before the header, and rows without a label after the last label,
-    are ignored. An empty color means the default.
-    Raises RoomPlanError for an unknown color. `name` is the file's name, for the messages.
+    The id is a seat number counted across the selected rooms, in the order of the plans; the rows can
+    be in any order. A row without a label, and an empty line, are ignored: their seat stays empty, like
+    every seat without a row. An empty color means the default.
+    Raises RoomPlanError for a wrong id, an id used twice or an unknown color. `name` is the file's name,
+    for the messages.
     """
-    rows = _parse_rows(text)
-    label_column, color_column = 0, 1
+    rows = [(row_no, row) for row_no, row in _parse_rows(text) if row]
+    id_column, label_column, color_column = 0, 1, 2
 
-    first = next((index for index, (_, row) in enumerate(rows) if row), len(rows))
-    if first < len(rows):
-        header = [cell.lower() for cell in rows[first][1]]
-        label_name = next((alias for alias in SPECIAL_LABEL_ALIASES if alias in header), None)
-        if label_name is not None:
-            label_column = header.index(label_name)
-            color_column = header.index(SPECIAL_COLOR_COLUMN) if SPECIAL_COLOR_COLUMN in header else -1
-            rows = rows[first + 1:]  # every line after the header is a seat, with a label or not
+    if rows and not rows[0][1][0].isdigit():
+        row_no, cells = rows.pop(0)
+        header = [cell.lower() for cell in cells]
+        if SPECIAL_ID_COLUMN not in header or SPECIAL_LABEL_COLUMN not in header:
+            raise RoomPlanError(f"{name}, row {row_no}: expected the columns \"id\", \"label\" and optionally "
+                                f"\"color\", got \"{','.join(cells)}\"")
+        id_column = header.index(SPECIAL_ID_COLUMN)
+        label_column = header.index(SPECIAL_LABEL_COLUMN)
+        color_column = header.index(SPECIAL_COLOR_COLUMN) if SPECIAL_COLOR_COLUMN in header else -1
 
     def cell(row: list[str], column: int) -> str:
         return row[column] if 0 <= column < len(row) else ""
 
-    # Rows without a label after the last label: no seats to leave empty
-    while rows and not cell(rows[-1][1], label_column):
-        rows.pop()
-
-    entries: list[SpecialEntry] = []
+    entries: SpecialEntries = {}
+    rows_of: dict[int, int] = {}  # id -> its row, for the message of an id used twice
     for row_no, row in rows:
         label = cell(row, label_column)
-        color_text = cell(row, color_column) if label else ""
+        if not label:
+            continue  # no label: the seat stays empty
+
+        id_text = cell(row, id_column)
+        if not id_text.isdigit() or int(id_text) < 1:
+            raise RoomPlanError(f"{name}, row {row_no}: the id must be a seat number (1 or more), "
+                                f"got \"{id_text}\"")
+        seat_id = int(id_text)
+        if seat_id in rows_of:
+            raise RoomPlanError(f"{name}, row {row_no}: seat {seat_id} is already on row {rows_of[seat_id]}")
+
+        color_text = cell(row, color_column)
         try:
             color = parse_color(color_text) if color_text else None
         except ValueError as error:
             raise RoomPlanError(f"{name}, row {row_no}: unknown color \"{color_text}\" "
                                 f"(use a name, #hex or rgb())") from error
-        entries.append(SpecialEntry(label, color))
+        entries[seat_id] = SpecialEntry(label, color)
+        rows_of[seat_id] = row_no
     return entries
 
 
@@ -434,42 +445,37 @@ def font_sizes_for(texts: Sequence[str], radius: float) -> list[float]:
     return [min(room_size, fit(width)) for width in widths]
 
 
-def room_layout(room: RoomPlan, *, special_entries: list[SpecialEntry] | None) -> RoomLayout:
+def room_layout(room: RoomPlan, *, special_entries: SpecialEntries | None) -> RoomLayout:
     """
     Number the seats of `room` and size its marks. Raises RoomPlanError / OSError for a bad file.
 
-    With special_entries, the room's seats get the entries first_seat to last_seat (1-based) of the
-    special file, in their colors; otherwise the numbers first_seat to last_seat.
-    A gap in the seat file takes a number (or a special entry) and draws nothing, and so does an entry
-    without a label.
+    Without special_entries, the seats get the numbers first_seat to last_seat. With them, first_seat
+    is the seat id of the room's first seat: each seat whose id has a row gets its label, in its color,
+    and the others stay empty. A gap in the seat file takes a number (and an id) and draws nothing.
     """
     slots = read_seat_coordinates(CSV_DIR / room.csv_file)
     with Image.open(MAP_DIR / room.image_file) as image:
         width, height = image.size
 
     marks: list[SeatMark] = []
-    number = room.first_seat
-    for slot in slots:
+    for number, slot in enumerate(slots, start=room.first_seat):
         if number > room.last_seat:
             break
-        if special_entries is not None and number > len(special_entries):
-            break
 
-        if slot is None:  # a gap: skip this number
-            number += 1
+        if special_entries is None:
+            if slot is not None:  # a gap: this number is skipped
+                marks.append(SeatMark(slot[0], slot[1], str(number)))
             continue
-        x, y = slot
 
-        if special_entries is not None:
-            # Special numbering: `number` is the entry's position in the file (1-based)
-            entry = special_entries[number - 1]
-            if entry.label:  # no label: the seat is left empty
-                text_color, fill_color = mark_colors(entry.color)
-                marks.append(SeatMark(x, y, entry.label, text_color=text_color, fill_color=fill_color))
-        else:
-            marks.append(SeatMark(x, y, str(number)))
-
-        number += 1
+        # Special numbering: `number` is the seat's id
+        entry = special_entries.get(number)
+        if entry is None:
+            continue  # no row for this seat: it stays empty
+        if slot is None:
+            raise RoomPlanError(f"Seat {number} ({Path(room.csv_file).stem}, seat {number - room.first_seat + 1}) "
+                                f"is an empty line of the seat file: \"{entry.label}\" has no place there")
+        text_color, fill_color = mark_colors(entry.color)
+        marks.append(SeatMark(slot[0], slot[1], entry.label, text_color=text_color, fill_color=fill_color))
 
     # From all the seats (not the gaps): the marks are the same size however many are numbered
     radius = mark_radius([slot for slot in slots if slot is not None], width)
@@ -620,7 +626,7 @@ def generate_plans(
     rooms: Sequence[RoomPlan],
     *,
     numbering_option: str,
-    special_entries: list[SpecialEntry] | None,
+    special_entries: SpecialEntries | None,
     shape: str,
     pdf_file: str | None = None,
     pdf_per_room: bool = False,
@@ -630,7 +636,7 @@ def generate_plans(
     export/ (RoomPlan.export_file), and as PDFs (see _write_pdfs). Returns the PDFs written.
 
     With special numbering, the special file's labels (and colors) are written on the seats (see
-    read_special_file()): each room's first_seat and last_seat are then positions in the file.
+    read_special_file()): each room's first_seat and last_seat are then the ids of its first and last seat.
     Raises RoomPlanError with a message for the user.
     """
     if numbering_option == "special":
