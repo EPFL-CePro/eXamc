@@ -164,7 +164,8 @@ class SeatingForm(forms.Form):
     special_file = forms.FileField(
         label="CSV file",
         required=False,
-        help_text="One row per seat: label, and optionally color (a name, #hex or rgb()). No label: seat left empty.",
+        help_text="Columns: id (seat number, counted across the rooms in order), label, and optionally color "
+                  "(a name, #hex or rgb()). Seats without a row stay empty.",
         widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
     )
 

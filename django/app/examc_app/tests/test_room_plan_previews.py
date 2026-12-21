@@ -91,16 +91,23 @@ class RoomPlanPreviewsTest(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Rooms", response.json()["error"])
 
-    def test_special_file_rows_are_seats(self):
-        # 3 rows, the 2nd without a label (a seat left empty), then a trailing row without one (ignored)
-        special = SimpleUploadedFile("ids.csv", b"label;color\n100001;red\n;\n100003;#00f\n;\n", "text/csv")
-        result = self.post(["A.csv"], numbering_option="special", special_file=special).json()
+    def test_special_ids_are_seats_across_the_rooms(self):
+        # A has seats 1-10, B 11-15; rows in any order, seat 3 without a row
+        special = SimpleUploadedFile("ids.csv", b"id;label;color\n12;B-2;red\n1;A-1;\n2;A-2;#00f\n", "text/csv")
+        result = self.post(["A.csv", "B.csv"], numbering_option="special", special_file=special).json()
 
-        self.assertEqual(result["special_count"], 3)
-        self.assertEqual(result["ranges"], {"A.csv": [1, 3], "B.csv": [4, 3]})
+        self.assertEqual(result["ranges"], {"A.csv": [1, 10], "B.csv": [11, 15]})
+        self.assertEqual(sorted(result["plans"]), ["A.csv", "B.csv"])
+
+    def test_special_ids_past_the_last_seat(self):
+        special = SimpleUploadedFile("ids.csv", b"id,label\n1,a\n16,b\n20,c\n", "text/csv")
+        response = self.post(["A.csv"], numbering_option="special", special_file=special)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("have 15 seats, but the special numbering file has labels for seats 16, 20", response.json()["error"])
 
     def test_special_file_is_not_kept(self):
-        special = SimpleUploadedFile("ids.csv", b"label\n100001\n", "text/csv")
+        special = SimpleUploadedFile("ids.csv", b"id,label\n1,100001\n", "text/csv")
         self.assertEqual(self.post(["A.csv"], numbering_option="special", special_file=special).status_code, 200)
 
         # The next request without the file: nothing was kept on the server
@@ -117,31 +124,34 @@ class RoomPlanPreviewsTest(TestCase):
 
 
 class ReadSpecialFileTest(TestCase):
-    """read_special_file: row N after the header is for seat N; a row without a label leaves it empty."""
+    """read_special_file: labels by seat id; the order of the rows doesn't matter."""
 
-    def test_rows_without_a_label_leave_their_seat_empty(self):
-        # Like a real file: 96 labels, 8 seats left empty (97 to 104), 6 labels, then rows without one
-        lines = ["id;color", *(f"{n};" for n in range(1, 97)), *([";"] * 8),
-                 "101;", "102;Yellow", *(f"{n};" for n in range(103, 107)), *([";"] * 50)]
-        entries = functions.read_special_file("\n".join(lines), "ids.csv")
+    def test_labels_by_seat_id(self):
+        text = "id;label;color\n5;105;Blue\n1;101;\n\n2;;\n3;103;yellow\n"
+        entries = functions.read_special_file(text, "ids.csv")
 
-        self.assertEqual(len(entries), 110)  # the trailing rows without a label don't count
-        self.assertEqual(entries[95].label, "96")
-        self.assertEqual([entry.label for entry in entries[96:104]], [""] * 8)  # seats 97 to 104
-        self.assertEqual(entries[104].label, "101")  # seat 105
-        self.assertEqual(entries[105].color, (255, 255, 0))
+        # The empty line and the row without a label are ignored: seats 2 and 4 stay empty
+        self.assertEqual(sorted(entries), [1, 3, 5])
+        self.assertEqual(entries[5], functions.SpecialEntry("105", (0, 0, 255)))
+        self.assertEqual(entries[3].color, (255, 255, 0))
+        self.assertIsNone(entries[1].color)
 
-    def test_label_and_id_columns(self):
-        for header in ("label,color", "color,label", "ID,Color"):
-            with self.subTest(header=header):
-                row = "7,red" if header.lower().startswith(("label", "id")) else "red,7"
-                entries = functions.read_special_file(f"{header}\n{row}\n", "f.csv")
-                self.assertEqual(entries, [functions.SpecialEntry("7", (255, 0, 0))])
+    def test_columns_in_any_order_or_no_header(self):
+        for text in ("label,ID,Color\nx,7,red\n", "id,label,color\n7,x,red\n", "7,x,red\n"):
+            with self.subTest(text=text):
+                self.assertEqual(functions.read_special_file(text, "f.csv"), {7: functions.SpecialEntry("x", (255, 0, 0))})
 
-    def test_unknown_color_is_an_error(self):
-        with self.assertRaisesMessage(functions.RoomPlanError, "row 3: unknown color"):
-            functions.read_special_file("label,color\n1,\n2,notacolor\n", "f.csv")
+    def test_wrong_rows(self):
+        for text, message in (
+            ("label,color\nx,red\n", "expected the columns"),
+            ("id,label\nA1,x\n", "row 2: the id must be a seat number"),
+            ("id,label\n0,x\n", "row 2: the id must be a seat number"),
+            ("id,label\n4,x\n4,y\n", "row 3: seat 4 is already on row 2"),
+            ("id,label,color\n1,x,\n2,y,notacolor\n", "row 3: unknown color"),
+        ):
+            with self.subTest(text=text), self.assertRaisesMessage(functions.RoomPlanError, message):
+                functions.read_special_file(text, "f.csv")
 
     def test_excel_encoding(self):
-        text = functions.decode_csv("label\nA-é\n".encode("cp1252"), "f.csv")
-        self.assertEqual(functions.read_special_file(text, "f.csv")[0].label, "A-é")
+        text = functions.decode_csv("id;label\n1;A-é\n".encode("cp1252"), "f.csv")
+        self.assertEqual(functions.read_special_file(text, "f.csv")[1].label, "A-é")
