@@ -26,7 +26,6 @@ export interface LivePreviews {
 /** What the server answers. */
 interface PreviewResponse {
     ranges?: Record<string, SeatRange>;
-    special_count?: number | null;
     plans?: Record<string, string>;
     error?: string;
 }
@@ -56,11 +55,10 @@ function blocksByValue(list: HTMLElement): Map<string, HTMLElement> {
     return blocks;
 }
 
-function rangeText(range: SeatRange, special: boolean): string {
+/** With special numbering, the seat ids of the room: the file says which of them get a label. */
+function rangeText(range: SeatRange): string {
     const [first, last] = range;
     if (last < first) return "No seats used";
-    // Special numbering: positions in the file (rows without a label leave their seat empty)
-    if (special) return first === last ? `Row ${first} of the file` : `Rows ${first}–${last} of the file`;
     return first === last ? `Seat ${first}` : `Seats ${first}–${last}`;
 }
 
@@ -70,9 +68,6 @@ export function initLivePreviews(
     { url, mapUrl, status, delay = 2000 }: LivePreviewOptions,
 ): LivePreviews {
     const fileInput = form.querySelector<HTMLInputElement>('input[name="special_file"]');
-
-    /** Rows of each special file, as counted by the server, by file version (see specialVersion). */
-    const specialCounts = new Map<string, number>();
 
     let timer: number | undefined;
     let running = false;
@@ -129,9 +124,9 @@ export function initLivePreviews(
         img.src = next;
     };
 
-    const showRange = (block: HTMLElement, range: SeatRange | undefined, special: boolean): void => {
+    const showRange = (block: HTMLElement, range: SeatRange): void => {
         const numbers = block.querySelector<HTMLElement>(".room-plan-numbers");
-        if (numbers) numbers.textContent = range ? rangeText(range, special) : "";
+        if (numbers) numbers.textContent = rangeText(range);
     };
 
     const run = async (): Promise<void> => {
@@ -163,26 +158,22 @@ export function initLivePreviews(
             setStatus("Choose a special numbering CSV file to see the plans with its labels.");
             return;
         }
+        // Another special file redraws every room: which seats it labels is only known by the server
         const version = file ? specialVersion(file) : "";
         const shape = radioValue(form, "shape_to_draw");
-        const specialCount = special ? (specialCounts.get(version) ?? null) : null;
 
-        // Unknown yet for a new special file: the server counts its rows, and every room is asked for
-        let ranges: SeatRange[] | null = null;
-        if (!special || specialCount !== null) {
-            try {
-                ranges = seatRanges(counts.map(Number), {
-                    numbering,
-                    filling: radioValue(form, "room_filling"),
-                    firstSeat: numberValue(form, "first_seat_number"),
-                    lastSeat: numberValue(form, "last_seat_number"),
-                    specialCount,
-                });
-            } catch (error) {
-                if (!(error instanceof SeatRangeError)) throw error;
-                setStatus(error.message, "error");
-                return;
-            }
+        let ranges: SeatRange[];
+        try {
+            ranges = seatRanges(counts.map(Number), {
+                numbering,
+                filling: radioValue(form, "room_filling"),
+                firstSeat: numberValue(form, "first_seat_number"),
+                lastSeat: numberValue(form, "last_seat_number"),
+            });
+        } catch (error) {
+            if (!(error instanceof SeatRangeError)) throw error;
+            setStatus(error.message, "error");
+            return;
         }
 
         const keyOf = (range: SeatRange): string =>
@@ -191,12 +182,12 @@ export function initLivePreviews(
         const wanted: string[] = [];
         values.forEach((value, index) => {
             const block = blocks.get(value);
-            const range = ranges?.[index];
-            if (!block) return;
-            showRange(block, range, special);
-            if (range && keyOf(range) === EMPTY) {
+            const range = ranges[index];
+            if (!block || !range) return;
+            showRange(block, range);
+            if (keyOf(range) === EMPTY) {
                 if (block.dataset.previewKey !== EMPTY) show(block, EMPTY, null);
-            } else if (!range || block.dataset.previewKey !== keyOf(range)) {
+            } else if (block.dataset.previewKey !== keyOf(range)) {
                 wanted.push(value);
             }
         });
@@ -215,28 +206,36 @@ export function initLivePreviews(
             const block = blocks.get(value);
             if (block) setUpdating(block, true);
         });
-        setStatus(`Drawing ${wanted.length} plan${wanted.length === 1 ? "" : "s"}…`, "busy");
 
         running = true;
         /** The blocks this answer redraws: busy until their image loads (see show). */
         const redrawn = new Set<HTMLElement>();
         try {
-            const response = await fetch(url, { method: "POST", body, headers: { Accept: "application/json" } });
+            // The token is also in the form data; the header works even if the body can't be read for it
+            const token = form.querySelector<HTMLInputElement>('input[name="csrfmiddlewaretoken"]')?.value ?? "";
+            const response = await fetch(url, {
+                method: "POST",
+                body,
+                headers: { Accept: "application/json", "X-CSRFToken": token },
+                credentials: "same-origin",
+            });
+            if (response.status === 403) {
+                setStatus("The page has expired: reload it to see the plans with these settings.", "error");
+                return;
+            }
             const result = (await response.json().catch(() => ({}))) as PreviewResponse;
             if (!response.ok || result.error) {
                 setStatus(result.error ?? `The plans could not be updated (error ${response.status}).`, "error");
                 return;
             }
 
-            if (special && typeof result.special_count === "number") specialCounts.set(version, result.special_count);
-
-            // The server's ranges: also the ones of a new special file, unknown until now
+            // The server's ranges (the same as computed here)
             const current = blocksByValue(list);
             for (const value of wanted) {
                 const block = current.get(value);
                 const range = result.ranges?.[value];
                 if (!block || !range) continue;
-                showRange(block, range, special);
+                showRange(block, range);
                 redrawn.add(block);
                 show(block, keyOf(range), result.plans?.[value] ?? null);
             }

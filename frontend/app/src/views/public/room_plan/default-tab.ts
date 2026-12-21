@@ -15,6 +15,8 @@ export interface DefaultTabElements {
     seatNumberInputs: HTMLInputElement[];
     /** Their "Seats" row, hidden with special numbering. */
     seatNumberRow: HTMLElement | null;
+    /** "Room filling": hidden with special numbering, whose ids say where each label goes. */
+    roomFillingRow: HTMLElement | null;
 }
 
 /** The order kept by the form after a POST re-render (a JSON list), or none. */
@@ -50,7 +52,7 @@ export function initDefaultTab(
     const checkedValue = (inputs: HTMLInputElement[]): string | undefined =>
         inputs.find((input) => input.checked)?.value;
 
-    /** Special numbering places the special file's ids. */
+    /** Special numbering places the special file's labels on the seats of their ids. */
     const isSpecialNumbering = (): boolean => checkedValue(el.numberingInputs) === "special";
 
     /** The special file is only used by special numbering. */
@@ -59,8 +61,9 @@ export function initDefaultTab(
     };
 
     /**
-     * Special numbering places every id of the file: first and last seat number don't apply, so
-     * their row is hidden, and they're disabled so they aren't sent nor put in the URL.
+     * The file's ids say which seat gets each label: first and last seat number don't apply, so their
+     * row is hidden, and they're disabled so they aren't sent nor put in the URL. Room filling doesn't
+     * apply either: its row is only hidden (the field is required, and ignored by the server).
      */
     const showHideSeatNumbers = (): void => {
         const special = isSpecialNumbering();
@@ -68,6 +71,7 @@ export function initDefaultTab(
             input.disabled = special;
         }
         el.seatNumberRow?.classList.toggle("d-none", special);
+        el.roomFillingRow?.classList.toggle("d-none", special);
     };
 
     // The rooms' change events reach the form too: not an input, ignored here (the previews follow them)

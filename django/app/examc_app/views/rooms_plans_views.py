@@ -11,14 +11,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
-from django.http import (
-    FileResponse,
-    Http404,
-    HttpRequest,
-    HttpResponse,
-    HttpResponseBadRequest,
-    JsonResponse,
-)
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.http.response import HttpResponseBase
 from django.shortcuts import render
 from django.urls import reverse
@@ -36,11 +29,12 @@ from examc_app.forms.misc import (
 )
 from examc_app.utils.rooms_plans_functions import (
     SPECIAL_COLOR_COLUMN,
+    SPECIAL_ID_COLUMN,
     SPECIAL_LABEL_COLUMN,
     ManualRoom,
     RoomPlan,
     RoomPlanError,
-    SpecialEntry,
+    SpecialEntries,
     count_seats,
     decode_csv,
     generate_manual_plans,
@@ -71,15 +65,14 @@ MAX_LABEL_LENGTH = 30
 ROOM_FILLING_SPREAD = "spread"
 ROOM_FILLING_IN_ORDER = "fill"
 
-# The sample special file offered for download (special_file_sample): one row per seat, and a row
-# without a label for a seat left empty
+# The sample special file offered for download (special_file_sample): seat ids in any order, seat 3
+# left empty (no row)
 SPECIAL_SAMPLE_ROWS = [
-    ("100001", ""),
-    ("100002", "red"),
-    ("", ""),
-    ("100003", "#1e90ff"),
-    ("100004", "rgb(0, 128, 0)"),
-    ("100005", "yellow"),
+    ("1", "100001", ""),
+    ("2", "100002", "red"),
+    ("5", "100005", "yellow"),
+    ("4", "100004", "rgb(0, 128, 0)"),
+    ("6", "100003", "#1e90ff"),
 ]
 
 
@@ -168,7 +161,6 @@ def seat_ranges(
     numbering_option: str,
     first_seat_number: int,
     last_seat_number: int | None,
-    special_count: int | None,
     room_filling: str = ROOM_FILLING_SPREAD,
 ) -> list[SeatRange]:
     """
@@ -178,29 +170,23 @@ def seat_ranges(
     "fill" them one after the other, in order, leaving the remaining rooms with an empty range
     (last < first). No last number numbers every seat from the first number.
 
-    Special numbering places every row of the special file (special_count of them, rows without a label
-    included: they leave their seat empty): the ranges are then positions in the file (1 to
-    special_count). First and last seat number don't apply.
+    Special numbering: each room's range is the ids of its seats, numbered across the rooms in order
+    (the first room's seats are 1 to n, the next room's start at n + 1). The special file says which
+    seats get a label; room filling and first and last seat number don't apply.
     """
-    share = fill_rooms_in_order if room_filling == ROOM_FILLING_IN_ORDER else calculate_seat_numbers
-
     if numbering_option == "special":
-        if special_count is None:
-            raise ValueError("Special numbering needs a special numbering CSV file. Upload one and try again.")
-        if special_count == 0:
-            raise ValueError("The special numbering file has no labels.")
-        available = sum(seat_counts)
-        if special_count > available:
-            raise ValueError(
-                f"The {special_count} rows of the special numbering file don't fit in the {available} seats "
-                "of the selected rooms. Select more rooms."
-            )
-        firsts, lasts = share(seat_counts, 1, special_count)
-    else:
-        # Every seat of every room: both ways of sharing then fill each room completely
-        if last_seat_number is None:
-            last_seat_number = first_seat_number + sum(seat_counts) - 1
-        firsts, lasts = share(seat_counts, first_seat_number, last_seat_number)
+        ranges: list[SeatRange] = []
+        next_id = 1
+        for count in seat_counts:
+            ranges.append((next_id, next_id + count - 1))
+            next_id += count
+        return ranges
+
+    share = fill_rooms_in_order if room_filling == ROOM_FILLING_IN_ORDER else calculate_seat_numbers
+    # No last number: every seat of every room (both ways of sharing then fill each room completely)
+    if last_seat_number is None:
+        last_seat_number = first_seat_number + sum(seat_counts) - 1
+    firsts, lasts = share(seat_counts, first_seat_number, last_seat_number)
 
     return list(zip(firsts, lasts))
 
@@ -314,11 +300,11 @@ class PlanRequest:
     ranges: list[SeatRange]  # one per csv_files; empty (last < first) for a room left without numbers
     rooms: list[RoomPlan]    # the rooms with numbers, in order: what generate_plans() draws
     numbering_option: str
-    special_entries: list[SpecialEntry] | None  # special numbering: the file's rows, one per seat
+    special_entries: SpecialEntries | None  # special numbering: the labels by seat id
     shape: str
 
 
-def special_entries_from(uploaded: UploadedFile | None) -> list[SpecialEntry]:
+def special_entries_from(uploaded: UploadedFile | None) -> SpecialEntries:
     """
     The rows of the uploaded special file, read in memory: it isn't kept on the server, so every
     request sends it. Raises PlanRequestError with a message for the user.
@@ -360,8 +346,18 @@ def plan_request(data: dict[str, Any], token: str) -> PlanRequest:
             raise PlanRequestError(f"Error reading CSV file: {csv_file}", status=500)
         seat_counts.append(count)
 
-    # Its rows are shared out between the rooms (seat_ranges), so they're read here
     special_entries = special_entries_from(data["special_file"]) if numbering_option == "special" else None
+    if special_entries is not None:
+        total = sum(seat_counts)
+        if not special_entries:
+            raise PlanRequestError("The special numbering file has no labels.")
+        past = sorted(seat_id for seat_id in special_entries if seat_id > total)
+        if past:
+            listed = ", ".join(str(seat_id) for seat_id in past[:5]) + (", …" if len(past) > 5 else "")
+            raise PlanRequestError(
+                f"The selected rooms have {total} seats, but the special numbering file has labels for seat"
+                f"{'s' if len(past) > 1 else ''} {listed}. Select more rooms."
+            )
 
     try:
         ranges = seat_ranges(
@@ -369,7 +365,6 @@ def plan_request(data: dict[str, Any], token: str) -> PlanRequest:
             numbering_option=numbering_option,
             first_seat_number=first_seat_number,
             last_seat_number=data["last_seat_number"],
-            special_count=len(special_entries) if special_entries is not None else None,
             room_filling=data["room_filling"],
         )
     except ValueError as error:
@@ -384,7 +379,7 @@ def plan_request(data: dict[str, Any], token: str) -> PlanRequest:
             last_seat=last,
         )
         for image_file, csv_file, (first, last) in zip(image_files, csv_files, ranges)
-        # Rooms left without numbers (fewer numbers than rooms, or "Fill rooms in order") get no seat map
+        # Rooms left without numbers ("Fill rooms in order", or a room with no seats) get no seat map
         if last >= first
     ]
 
@@ -552,7 +547,7 @@ def room_plan_previews(request: HttpRequest) -> JsonResponse:
     csv_file values, the rooms to draw). The ranges are computed for every selected room, since
     they depend on each other, but only the rooms asked for are drawn:
 
-        {"ranges": {"CO_1.csv": [1, 80], ...}, "special_count": null,
+        {"ranges": {"CO_1.csv": [1, 80], ...},
          "plans": {"CO_1.csv": "/rooms_plans/export/CO_1_..._export.jpg?v=1734520000000"}}
 
     A room asked for without a plan in "plans" has no numbers: its plain map is shown.
@@ -587,7 +582,6 @@ def room_plan_previews(request: HttpRequest) -> JsonResponse:
     version = time.time_ns() // 1_000_000
     return JsonResponse({
         "ranges": {csv_file: list(seat_range) for csv_file, seat_range in zip(plan.csv_files, plan.ranges)},
-        "special_count": len(plan.special_entries) if plan.special_entries is not None else None,
         "plans": {
             room.csv_file: f"{reverse('room_plan_file', args=['export', room.export_file])}?v={version}"
             for room in rooms
@@ -596,13 +590,13 @@ def room_plan_previews(request: HttpRequest) -> JsonResponse:
 
 
 def special_file_sample(request: HttpRequest) -> HttpResponse:
-    """A sample special numbering file to download: a label column and an optional color column."""
+    """A sample special numbering file to download: id (seat), label and an optional color."""
     response = HttpResponse(
         content_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="special_numbering_sample.csv"'},
     )
     writer = csv.writer(response)  # quotes "rgb(0, 128, 0)", whose commas would split it otherwise
-    writer.writerow([SPECIAL_LABEL_COLUMN, SPECIAL_COLOR_COLUMN])
+    writer.writerow([SPECIAL_ID_COLUMN, SPECIAL_LABEL_COLUMN, SPECIAL_COLOR_COLUMN])
     writer.writerows(SPECIAL_SAMPLE_ROWS)
     return response
 
