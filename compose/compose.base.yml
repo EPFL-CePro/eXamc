@@ -113,7 +113,7 @@ services:
   # is found with a wildcard. Image pinned by digest, updated by Dependabot.
   # ---------------------------------------------------------------------------
   texlive:
-    image: texlive/texlive:latest@sha256:ce355cafd3d8680c7534aee5a55c7218de64570b03dba5ae80f63183cf041999
+    image: texlive/texlive:latest@sha256:f6230672f0f2dacc4d1a1393dfb6e70a43ee5713276d6863fb3f2197ac1ba1ef
     entrypoint: ["sh", "-c"]
     command:
       - |
