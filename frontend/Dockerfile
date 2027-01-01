@@ -1,7 +1,7 @@
 # =========================
 # 1. BASE — shared deps install (cached layer, only invalidated when lockfile changes)
 # =========================
-FROM dhi.io/node:26.14.0-debian-dev AS base
+FROM dhi.io/node:26.15.1-2-debian-dev AS base
 
 # Corepack keeps the pnpm binary in a shared location (not root's home),
 # so the non-root user of the dev stage can run it too
@@ -53,7 +53,7 @@ RUN pnpm run build
 # (deploy-static.sh needs a shell, hence the -dev variant)
 # Build staging/prod with --build-arg UID=1500 --build-arg GID=1500 (the host's examc user).
 # =========================
-FROM dhi.io/alpine-base:3.24-dev AS artifact
+FROM dhi.io/alpine-base:3.25-dev AS artifact
 
 ARG UID=1000
 ARG GID=1000
